@@ -1,5 +1,7 @@
 # Xorbit
 
+![Xorbit 2-board build: back showing the Raspberry Pi Pico 2 (left) and front showing the Waveshare Pico-LCD-1.3 running the 2-Source dice entry screen (right)](assets/xorbit.jpg)
+
 Xorbit is a pocket-sized, offline 24-word BIP-39 seed generator built on a
 Raspberry Pi Pico 2 and a Waveshare LCD module. It mixes your physical dice
 rolls with onboard hardware randomness so you never have to bet everything on a
