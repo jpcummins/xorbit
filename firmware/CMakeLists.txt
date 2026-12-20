@@ -1,0 +1,224 @@
+cmake_minimum_required(VERSION 3.16)
+
+option(XORBIT_BUILD_HOST_TESTS "Build native host unit tests (no Pico SDK required)" OFF)
+option(XORBIT_ENABLE_SANITIZERS "Enable ASan + UBSan for host unit tests" ON)
+
+set(XORBIT_WARNING_FLAGS
+    -Wall
+    -Wextra
+    -Werror
+    -Wconversion
+    -Wshadow
+    -fstack-protector-strong
+)
+
+set(XORBIT_ENTROPY_SOURCES
+    src/entropy/zeroize.c
+    src/entropy/sha256_sw.c
+    src/entropy/sha256_verify.c
+    src/entropy/dice.c
+    src/entropy/trng_mix.c
+    src/entropy/bip39.c
+    src/entropy/combine.c
+)
+
+# ==============================================================================
+# 1. Native Host Unit Test Target (host-test)
+# ==============================================================================
+if(XORBIT_BUILD_HOST_TESTS)
+    project(xorbit_pi_host C)
+    set(CMAKE_C_STANDARD 11)
+    set(CMAKE_C_STANDARD_REQUIRED ON)
+    set(CMAKE_C_EXTENSIONS OFF)
+
+    enable_testing()
+
+    add_library(xorbit_host_core STATIC
+        ${XORBIT_ENTROPY_SOURCES}
+        src/drivers/rng90_proto.c
+    )
+    target_include_directories(xorbit_host_core PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_options(xorbit_host_core PRIVATE ${XORBIT_WARNING_FLAGS})
+
+    if(XORBIT_ENABLE_SANITIZERS)
+        target_compile_options(xorbit_host_core PUBLIC
+            -fsanitize=address,undefined
+            -fno-omit-frame-pointer
+            -g
+        )
+        target_link_options(xorbit_host_core PUBLIC
+            -fsanitize=address,undefined
+        )
+    endif()
+
+    set(XORBIT_HOST_TESTS
+        test_sha256
+        test_dice
+        test_bip39
+        test_rng90_proto
+        test_combine
+    )
+
+    foreach(t IN LISTS XORBIT_HOST_TESTS)
+        add_executable(${t} tests/host/${t}.c)
+        target_link_libraries(${t} PRIVATE xorbit_host_core)
+        target_compile_options(${t} PRIVATE ${XORBIT_WARNING_FLAGS})
+        add_test(NAME ${t} COMMAND ${t})
+    endforeach()
+
+    # Viewport-adaptive UX presenter test (mocks drivers/display.h across sizes)
+    add_executable(test_ux_view
+        tests/host/test_ux_view.c
+        src/ux/gfx.c
+        src/ux/ux_view.c
+    )
+    target_link_libraries(test_ux_view PRIVATE xorbit_host_core)
+    target_compile_options(test_ux_view PRIVATE ${XORBIT_WARNING_FLAGS})
+    add_test(NAME test_ux_view COMMAND test_ux_view)
+
+    return()
+endif()
+
+# ==============================================================================
+# 2. RP2350 Firmware Targets (Pico-LCD-1.14 & Pico-LCD-1.3)
+# ==============================================================================
+set(PICO_BOARD pico2 CACHE STRING "Raspberry Pi Pico 2 (RP2350)")
+set(PICO_PLATFORM rp2350-arm-s CACHE STRING "RP2350 Arm Cortex-M33 Secure")
+
+if(NOT DEFINED PICO_SDK_PATH AND DEFINED ENV{PICO_SDK_PATH})
+    set(PICO_SDK_PATH "$ENV{PICO_SDK_PATH}")
+endif()
+
+if(NOT DEFINED PICO_SDK_PATH OR NOT EXISTS "${PICO_SDK_PATH}/external/pico_sdk_import.cmake")
+    message(FATAL_ERROR
+        "PICO_SDK_PATH is not set or invalid. Set PICO_SDK_PATH to build RP2350 firmware, "
+        "or pass -DXORBIT_BUILD_HOST_TESTS=ON to build host unit tests."
+    )
+endif()
+
+include("${PICO_SDK_PATH}/external/pico_sdk_import.cmake")
+
+project(xorbit_pi_firmware C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 17)
+
+# Deterministic build path remapping across both firmware and SDK objects
+add_compile_options(
+    "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=/src"
+    "-ffile-prefix-map=${CMAKE_BINARY_DIR}=/build"
+    "-ffile-prefix-map=${PICO_SDK_PATH}=/pico-sdk"
+    "-fdebug-prefix-map=${CMAKE_SOURCE_DIR}=/src"
+    "-fdebug-prefix-map=${CMAKE_BINARY_DIR}=/build"
+    "-fdebug-prefix-map=${PICO_SDK_PATH}=/pico-sdk"
+)
+
+pico_sdk_init()
+
+# Pure C auditable entropy core (zero Pico SDK / zero board macros, compiled once)
+add_library(xorbit_entropy STATIC
+    ${XORBIT_ENTROPY_SOURCES}
+    src/drivers/rng90_proto.c
+)
+target_include_directories(xorbit_entropy PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(xorbit_entropy PRIVATE ${XORBIT_WARNING_FLAGS})
+
+# Shared board-agnostic firmware sources (zero XORBIT_BOARD_* macros)
+set(XORBIT_SHARED_SOURCES
+    src/drivers/rng90_i2c.c
+    src/drivers/rp2350_trng.c
+    src/drivers/rp2350_sha256.c
+    src/ux/gfx.c
+    src/ux/ux_view.c
+    src/ux/ux.c
+    src/security/harden.c
+)
+
+# Board-specific display + input drivers (compiled per board profile)
+set(XORBIT_BOARD_DRIVER_SOURCES
+    src/drivers/st7789.c
+    src/drivers/input.c
+)
+
+# Apply strict warning flags strictly to Xorbit-Pi sources (not Pico SDK / TinyUSB)
+set(XORBIT_ALL_OWN_SOURCES
+    ${XORBIT_SHARED_SOURCES}
+    ${XORBIT_BOARD_DRIVER_SOURCES}
+    src/apps/main_release.c
+    src/apps/main_bench.c
+)
+set_source_files_properties(${XORBIT_ALL_OWN_SOURCES} PROPERTIES
+    COMPILE_OPTIONS "${XORBIT_WARNING_FLAGS}"
+)
+
+set(XORBIT_PICO_LIBS
+    pico_stdlib
+    hardware_spi
+    hardware_pwm
+    hardware_i2c
+    hardware_gpio
+    hardware_resets
+    hardware_sync
+)
+
+set(XORBIT_LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/linker/xorbit_memmap.ld")
+
+# Helper to register both release (USB held in reset, zero stdio) and bench
+# (USB CDC streaming CLI) firmware targets for a given board/display profile.
+function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
+    set(BOARD_OBJ "xorbit_board_${BOARD_SUFFIX}")
+    set(REL_TGT   "xorbit_release_${BOARD_SUFFIX}")
+    set(BENCH_TGT "xorbit_bench_${BOARD_SUFFIX}")
+
+    # Compile display & input drivers once per board with ONLY the board macro
+    add_library(${BOARD_OBJ} OBJECT ${XORBIT_BOARD_DRIVER_SOURCES})
+    target_include_directories(${BOARD_OBJ} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(${BOARD_OBJ} PRIVATE ${BOARD_DEFINE})
+    target_link_libraries(${BOARD_OBJ} PRIVATE
+        hardware_spi_headers
+        hardware_pwm_headers
+        hardware_gpio_headers
+        pico_time_headers
+        pico_stdlib_headers
+    )
+
+    # Release target (Production — USB held in reset, zero stdio)
+    add_executable(${REL_TGT}
+        ${XORBIT_SHARED_SOURCES}
+        $<TARGET_OBJECTS:${BOARD_OBJ}>
+        src/apps/main_release.c
+    )
+    target_include_directories(${REL_TGT} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(${REL_TGT} PRIVATE xorbit_entropy ${XORBIT_PICO_LIBS})
+    pico_set_linker_script(${REL_TGT} "${XORBIT_LINKER_SCRIPT}")
+    target_link_options(${REL_TGT} PRIVATE "-Wl,--build-id=none")
+    pico_set_program_name(${REL_TGT} "xorbit-pi-release-${BOARD_SUFFIX}")
+    pico_set_program_version(${REL_TGT} "0.1.0")
+    pico_enable_stdio_usb(${REL_TGT} 0)
+    pico_enable_stdio_uart(${REL_TGT} 0)
+    pico_add_extra_outputs(${REL_TGT})
+
+    # Bench target (Unlocked Dev Board — USB CDC entropy streaming CLI)
+    add_executable(${BENCH_TGT}
+        ${XORBIT_SHARED_SOURCES}
+        $<TARGET_OBJECTS:${BOARD_OBJ}>
+        src/apps/main_bench.c
+    )
+    target_include_directories(${BENCH_TGT} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(${BENCH_TGT} PRIVATE xorbit_entropy ${XORBIT_PICO_LIBS})
+    pico_set_linker_script(${BENCH_TGT} "${XORBIT_LINKER_SCRIPT}")
+    target_link_options(${BENCH_TGT} PRIVATE "-Wl,--build-id=none")
+    pico_set_program_name(${BENCH_TGT} "xorbit-pi-bench-${BOARD_SUFFIX}")
+    pico_set_program_version(${BENCH_TGT} "0.1.0")
+    pico_enable_stdio_usb(${BENCH_TGT} 1)
+    pico_enable_stdio_uart(${BENCH_TGT} 0)
+    pico_add_extra_outputs(${BENCH_TGT})
+endfunction()
+
+# Waveshare Pico-LCD-1.14 (240x135, 5-way joystick + A/B)
+xorbit_add_board_targets(lcd114 XORBIT_BOARD_PICO_LCD_114)
+
+# Waveshare Pico-LCD-1.3 (240x240, 5-way joystick + A/B; X/Y unused)
+xorbit_add_board_targets(lcd13 XORBIT_BOARD_PICO_LCD_13)

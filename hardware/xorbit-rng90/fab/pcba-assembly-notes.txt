@@ -1,0 +1,11 @@
+SMT-only assembly, top (F) side.
+
+Populate only U1, R1, R2, C1, and C2 according to the PCBA BOM and centroid file.
+Leave J1 and J2 unpopulated; these are through-hole stacking headers and will be
+hand-soldered by the customer.
+
+Align U1 pin 1 with the triangle mark on the top silkscreen. Do not substitute
+components without customer approval.
+
+Centroid coordinates are in millimeters. The centroid file was exported from
+KiCad for the top side only.

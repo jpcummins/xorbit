@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Host Unit Tests (ASan + UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build
+
+      - name: Configure and build host tests
+        working-directory: firmware
+        run: |
+          cmake -S . -B build-host -G Ninja \
+            -DXORBIT_BUILD_HOST_TESTS=ON \
+            -DXORBIT_ENABLE_SANITIZERS=ON \
+            -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build-host
+
+      - name: Run host tests
+        working-directory: firmware
+        run: ctest --test-dir build-host --output-on-failure
+
+  reproducible-firmware:
+    name: Reproducible RP2350 Firmware Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and verify bit-for-bit reproducibility
+        working-directory: firmware
+        run: ./docker/build.sh --verify
+
+  lint-scripts:
+    name: ShellCheck Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run shellcheck
+        run: |
+          shellcheck \
+            firmware/docker/build.sh \
+            firmware/scripts/sign.sh \
+            firmware/scripts/verify.sh \
+            hardware/xorbit-rng90/tools/board-gen/check_all.sh

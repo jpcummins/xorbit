@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Deterministic Docker Build Script for Xorbit-Pi Firmware (RP2350)
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Usage:
+#   ./docker/build.sh                     # Build Docker image (if needed), run host tests, build RP2350 UF2s
+#   ./docker/build.sh --verify            # Also run a second clean build and verify bit-for-bit identical SHA-256
+#   ./docker/build.sh --sign              # Also GPG-sign SHA256SUMS.txt and .uf2 binaries on the host
+#   ./docker/build.sh --verify --sign     # Verify reproducibility first, then GPG-sign artifacts
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+IMAGE_NAME="xorbit-pi-builder:2.1.1"
+OUT_DIR="${REPO_ROOT}/dist"
+
+# Deterministic timestamp: use HEAD commit timestamp if in a git repo, else fixed epoch
+if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "${REPO_ROOT}" log -1 --format=%ct)}"
+else
+    SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1735689600}"
+fi
+
+VERIFY_REPRO=0
+SIGN_ARTIFACTS=0
+GPG_KEY_ARG=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --verify)
+            VERIFY_REPRO=1
+            shift
+            ;;
+        --sign)
+            SIGN_ARTIFACTS=1
+            shift
+            ;;
+        --gpg-key)
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "Error: --gpg-key requires a fingerprint argument" >&2
+                exit 1
+            fi
+            GPG_KEY_ARG="$2"
+            shift 2
+            ;;
+        --gpg-key=*)
+            GPG_KEY_ARG="${1#*=}"
+            if [[ -z "${GPG_KEY_ARG}" ]]; then
+                echo "Error: --gpg-key requires a non-empty fingerprint" >&2
+                exit 1
+            fi
+            shift
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--verify] [--sign] [--gpg-key <FINGERPRINT>]"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+echo "==> Building Docker builder image (${IMAGE_NAME})..."
+docker build -t "${IMAGE_NAME}" -f "${SCRIPT_DIR}/Dockerfile" "${REPO_ROOT}"
+
+run_build() {
+    local target_out="$1"
+    mkdir -p "${target_out}"
+    rm -f "${target_out}"/*.asc
+    docker run --rm \
+        -u "$(id -u):$(id -g)" \
+        -e "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}" \
+        -e "TZ=UTC" \
+        -e "LC_ALL=C.UTF-8" \
+        -v "${REPO_ROOT}:/src:ro" \
+        -v "${target_out}:/out" \
+        "${IMAGE_NAME}" \
+        bash -c '
+            set -euo pipefail
+            mkdir -p /tmp/build-host /tmp/build-pico
+
+            echo "==> [Container] Building & running host unit tests (ASan + UBSan)..."
+            cmake -S /src -B /tmp/build-host -G Ninja \
+                -DXORBIT_BUILD_HOST_TESTS=ON \
+                -DXORBIT_ENABLE_SANITIZERS=ON \
+                -DCMAKE_BUILD_TYPE=Debug
+            cmake --build /tmp/build-host
+            ctest --test-dir /tmp/build-host --output-on-failure
+
+            echo "==> [Container] Building RP2350 firmware (lcd114 & lcd13: release + bench)..."
+            cmake -S /src -B /tmp/build-pico -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DPICO_BOARD=pico2 \
+                -DPICO_PLATFORM=rp2350-arm-s
+            TARGETS=(
+                xorbit_release_lcd114
+                xorbit_bench_lcd114
+                xorbit_release_lcd13
+                xorbit_bench_lcd13
+            )
+            cmake --build /tmp/build-pico --target "${TARGETS[@]}"
+
+            for tgt in "${TARGETS[@]}"; do
+                cp "/tmp/build-pico/${tgt}.elf" "/out/${tgt}.elf"
+                cp "/tmp/build-pico/${tgt}.uf2" "/out/${tgt}.uf2"
+                cp "/tmp/build-pico/${tgt}.bin" "/out/${tgt}.bin"
+            done
+
+            cd /out
+            sha256sum \
+                xorbit_release_lcd114.uf2 xorbit_release_lcd114.elf xorbit_release_lcd114.bin \
+                xorbit_bench_lcd114.uf2   xorbit_bench_lcd114.elf   xorbit_bench_lcd114.bin \
+                xorbit_release_lcd13.uf2  xorbit_release_lcd13.elf  xorbit_release_lcd13.bin \
+                xorbit_bench_lcd13.uf2    xorbit_bench_lcd13.elf    xorbit_bench_lcd13.bin \
+                > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+        '
+}
+
+echo "==> Running deterministic build (SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH})..."
+run_build "${OUT_DIR}"
+
+if [[ "${VERIFY_REPRO}" -eq 1 ]]; then
+    echo "==> Verifying bit-for-bit reproducibility with second clean container build..."
+    VERIFY_DIR="$(mktemp -d)"
+    trap 'rm -rf "${VERIFY_DIR}"' EXIT
+    run_build "${VERIFY_DIR}"
+
+    if diff -u "${OUT_DIR}/SHA256SUMS.txt" "${VERIFY_DIR}/SHA256SUMS.txt"; then
+        echo "==> REPRODUCIBILITY CHECK PASSED: Both independent builds are bit-for-bit identical!"
+    else
+        echo "==> REPRODUCIBILITY CHECK FAILED: Output hashes differ!" >&2
+        exit 1
+    fi
+fi
+
+if [[ "${SIGN_ARTIFACTS}" -eq 1 ]]; then
+    SIGN_CMD=("${REPO_ROOT}/scripts/sign.sh")
+    if [[ -n "${GPG_KEY_ARG}" ]]; then
+        SIGN_CMD+=(--key "${GPG_KEY_ARG}")
+    fi
+    SIGN_CMD+=("${OUT_DIR}")
+    "${SIGN_CMD[@]}"
+fi
+
+echo "==> Done! Artifacts written to ${OUT_DIR}/"

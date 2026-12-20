@@ -1,0 +1,5 @@
+Line#,Quantity Per Part Number,Reference Designator,Part Number,Part Description,Package,Type,Manufacturers Name,Manufacturers Part Number,Distributors Part Number
+1,1,U1,RNG90-SSVDA-T,IC CRYPTO RNG90 TRNG I2C 8-SOIC,SOIC-8 3.9x4.9mm 1.27mm pitch,Surface mount,Microchip Technology,RNG90-SSVDA-T,150-RNG90-SSVDA-TCT-ND
+2,2,"R1,R2",RC0603FR-073K3L,RES 3.3kOhm 1% 1/10W,0603 1608 metric,Surface mount,YAGEO,RC0603FR-073K3L,311-3.30KHRCT-ND
+3,1,C1,C0603C104K5RACTU,CAP CER 100nF 50V X7R,0603 1608 metric,Surface mount,KEMET,C0603C104K5RACTU,399-C0603C104K5RACTUCT-ND
+4,1,C2,CL10B105KQ8NNNC,CAP CER 1uF 6.3V X7R,0603 1608 metric,Surface mount,Samsung Electro-Mechanics,CL10B105KQ8NNNC,1276-1024-1-ND

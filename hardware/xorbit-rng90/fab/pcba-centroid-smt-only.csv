@@ -1,0 +1,6 @@
+Ref,Val,Package,PosX,PosY,Rot,Side
+"C1","100nF","C_0603_1608Metric_Pad1.08x0.95mm_HandSolder",116.000000,-85.200000,-90.000000,top
+"C2","1uF","C_0603_1608Metric_Pad1.08x0.95mm_HandSolder",113.500000,-85.200000,-90.000000,top
+"R1","3.3k","R_0603_1608Metric_Pad0.98x0.95mm_HandSolder",112.442000,-77.500000,0.000000,top
+"R2","3.3k","R_0603_1608Metric_Pad0.98x0.95mm_HandSolder",112.442000,-79.865000,0.000000,top
+"U1","RNG90-SSVDA-T","SOIC-8_3.9x4.9mm_P1.27mm",119.500000,-80.500000,180.000000,top

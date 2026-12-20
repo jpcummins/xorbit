@@ -1,0 +1,6 @@
+"Quantity","Manufacturer Part Number","Manufacturer","DigiKey Part Number","Customer Reference","Value","Description","Footprint"
+"1","RNG90-SSVDA-T","Microchip Technology","150-RNG90-SSVDA-TCT-ND","U1","RNG90-SSVDA-T","IC CRYPTO RNG90 TRNG I2C 8-SOIC","Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+"2","RC0603FR-073K3L","YAGEO","311-3.30KHRCT-ND","R1,R2","3.3k","RES 3.3K OHM 1% 1/10W 0603","Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder"
+"1","C0603C104K5RACTU","KEMET","399-C0603C104K5RACTUCT-ND","C1","100nF","CAP CER 0.1UF 50V X7R 0603","Capacitor_SMD:C_0603_1608Metric_Pad1.08x0.95mm_HandSolder"
+"1","CL10B105KQ8NNNC","Samsung Electro-Mechanics","1276-1024-1-ND","C2","1uF","CAP CER 1UF 6.3V X7R 0603","Capacitor_SMD:C_0603_1608Metric_Pad1.08x0.95mm_HandSolder"
+"2","SSQ-120-03-T-S","Samtec Inc.","612-SSQ-120-03-T-S-ND","J1,J2","1x20 Pass-Through Stacking Header","CONN RCPT 20POS 0.100"" TIN 10MM POST","Connector_PinHeader_2.54mm:PinHeader_1x20_P2.54mm_Vertical"

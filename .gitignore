@@ -1,0 +1,30 @@
+# Firmware build output
+**/build/
+**/build-*/
+**/dist/
+*.o
+*.a
+*.elf
+*.uf2
+*.bin
+*.hex
+*.dis
+*.map
+
+# Local Python output
+**/__pycache__/
+*.py[cod]
+
+# Local KiCad state and generated previews
+**/.history/
+**/*.kicad_prl
+**/*-backups/
+**/fp-info-cache
+hardware/xorbit-rng90/kicad/renders/
+hardware/xorbit-rng90/kicad/*.svg
+hardware/xorbit-rng90/tools/board-gen/out/
+hardware/xorbit-rng90/tools/board-gen/*.rpt
+
+# Editor and OS files
+.DS_Store
+*~
