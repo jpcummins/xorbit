@@ -19,6 +19,8 @@
 #define RNG90_EXEC_FIRST_MS    58U     /* First Random after wake: 57 ms typ / 72 ms max */
 #define RNG90_EXEC_POLL_MS     4U
 #define RNG90_EXEC_MAX_MS      120U
+#define RNG90_RANDOM_ATTEMPTS  3U      /* Retry transient I/O/wake faults (e.g. post-probe wake) */
+#define RNG90_RETRY_DELAY_MS   5U
 
 static bool g_rng90_is_awake = false;
 
@@ -80,58 +82,92 @@ bool rng90_probe(void) {
     return false;
 }
 
+static bool rng90_transient_err(xorbit_err_t err) {
+    return (err == XORBIT_ERR_RNG90_NACK) ||
+           (err == XORBIT_ERR_RNG90_WAKE) ||
+           (err == XORBIT_ERR_RNG90_TIMEOUT) ||
+           (err == XORBIT_ERR_RNG90_CRC) ||
+           (err == XORBIT_ERR_RNG90_LEN);
+}
+
 xorbit_err_t rng90_get_random_ex(uint8_t rnd_out[XORBIT_RNG90_OUT_BYTES], bool keep_awake) {
     if (rnd_out == NULL) {
         return XORBIT_ERR_INVALID_ARG;
     }
 
-    bool first_after_wake = !g_rng90_is_awake;
-    if (!g_rng90_is_awake) {
-        xorbit_err_t werr = rng90_wake();
-        if (werr != XORBIT_OK) {
-            return werr;
+    xorbit_err_t last_err = XORBIT_ERR_RNG90_NACK;
+
+    for (uint8_t attempt = 0U; attempt < RNG90_RANDOM_ATTEMPTS; attempt++) {
+        if (attempt > 0U) {
+            rng90_sleep();
+            sleep_ms(RNG90_RETRY_DELAY_MS);
         }
-    }
 
-    uint8_t tx[RNG90_RANDOM_TX_LEN];
-    rng90_build_random_cmd(tx);
-
-    int wret = i2c_write_timeout_us(RNG90_I2C_INST, RNG90_I2C_ADDR, tx, sizeof(tx),
-                                    false, RNG90_I2C_TIMEOUT_US);
-    if (wret != (int)sizeof(tx)) {
-        rng90_sleep();
-        return XORBIT_ERR_RNG90_NACK;
-    }
-
-    /* Wait for execution: first command after wake runs SHA-256 + DRBG self-tests */
-    uint32_t waited_ms = first_after_wake ? RNG90_EXEC_FIRST_MS : 20U;
-    sleep_ms(waited_ms);
-
-    uint8_t rsp[RNG90_RANDOM_RSP_LEN];
-    int rret = -1;
-    while (waited_ms <= RNG90_EXEC_MAX_MS) {
-        /* First read length byte + payload; RNG90 NACKs while busy executing */
-        rret = i2c_read_timeout_us(RNG90_I2C_INST, RNG90_I2C_ADDR, rsp, sizeof(rsp),
-                                   false, RNG90_I2C_TIMEOUT_US);
-        if (rret == (int)sizeof(rsp)) {
-            break;
+        bool first_after_wake = !g_rng90_is_awake;
+        if (!g_rng90_is_awake) {
+            xorbit_err_t werr = rng90_wake();
+            if (werr != XORBIT_OK) {
+                last_err = werr;
+                continue;
+            }
         }
-        sleep_ms(RNG90_EXEC_POLL_MS);
-        waited_ms += RNG90_EXEC_POLL_MS;
-    }
 
-    if (!keep_awake) {
-        rng90_sleep();
-    }
+        uint8_t tx[RNG90_RANDOM_TX_LEN];
+        rng90_build_random_cmd(tx);
 
-    if (rret != (int)sizeof(rsp)) {
+        int wret = i2c_write_timeout_us(RNG90_I2C_INST, RNG90_I2C_ADDR, tx, sizeof(tx),
+                                        false, RNG90_I2C_TIMEOUT_US);
+        if (wret != (int)sizeof(tx)) {
+            rng90_sleep();
+            last_err = XORBIT_ERR_RNG90_NACK;
+            continue;
+        }
+
+        /* Wait for execution: first command after wake runs SHA-256 + DRBG self-tests */
+        uint32_t waited_ms = first_after_wake ? RNG90_EXEC_FIRST_MS : 20U;
+        sleep_ms(waited_ms);
+
+        uint8_t rsp[RNG90_RANDOM_RSP_LEN];
+        int rret = -1;
+        while (waited_ms <= RNG90_EXEC_MAX_MS) {
+            /* First read length byte + payload; RNG90 NACKs while busy executing */
+            rret = i2c_read_timeout_us(RNG90_I2C_INST, RNG90_I2C_ADDR, rsp, sizeof(rsp),
+                                       false, RNG90_I2C_TIMEOUT_US);
+            if (rret == (int)sizeof(rsp)) {
+                break;
+            }
+            sleep_ms(RNG90_EXEC_POLL_MS);
+            waited_ms += RNG90_EXEC_POLL_MS;
+        }
+
+        if (rret != (int)sizeof(rsp)) {
+            rng90_sleep();
+            xorbit_zeroize(rsp, sizeof(rsp));
+            last_err = XORBIT_ERR_RNG90_TIMEOUT;
+            continue;
+        }
+
+        xorbit_err_t perr = rng90_parse_random_rsp(rsp, sizeof(rsp), rnd_out);
         xorbit_zeroize(rsp, sizeof(rsp));
-        return XORBIT_ERR_RNG90_TIMEOUT;
+        if (perr != XORBIT_OK) {
+            rng90_sleep();
+            xorbit_zeroize(rnd_out, XORBIT_RNG90_OUT_BYTES);
+            last_err = perr;
+            if (rng90_transient_err(perr)) {
+                continue;
+            }
+            return perr;
+        }
+
+        if (!keep_awake) {
+            rng90_sleep();
+        }
+        return XORBIT_OK;
     }
 
-    xorbit_err_t perr = rng90_parse_random_rsp(rsp, sizeof(rsp), rnd_out);
-    xorbit_zeroize(rsp, sizeof(rsp));
-    return perr;
+    rng90_sleep();
+    xorbit_zeroize(rnd_out, XORBIT_RNG90_OUT_BYTES);
+    return last_err;
 }
 
 xorbit_err_t rng90_get_random(uint8_t rnd_out[XORBIT_RNG90_OUT_BYTES]) {

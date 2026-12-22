@@ -112,6 +112,10 @@ int main(void) {
             xorbit_wipe_and_halt(true);
         }
 
+        /* Keep the completed generation pipeline screen up until the user
+         * explicitly presses a button to continue. */
+        ux_gen_wait_continue();
+
         /* Present 24-word mnemonic + 24-word backup verification quiz */
         ux_present_mnemonic(g_word_indices);
 

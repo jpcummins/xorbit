@@ -41,9 +41,12 @@ xorbit_err_t ux_collect_dice(xorbit_mode_t mode,
                              size_t *roll_count_out);
 
 /* Generation pipeline view: call ux_gen_begin() before xorbit_derive_*(),
- * and pass ux_gen_progress_cb as the progress_cb argument. */
+ * and pass ux_gen_progress_cb as the progress_cb argument. After a successful
+ * derivation call ux_gen_wait_continue(), which keeps the completed pipeline
+ * screen visible until the user presses A/B/center to continue. */
 void ux_gen_begin(xorbit_mode_t mode);
 void ux_gen_progress_cb(uint8_t step_index, xorbit_step_status_t status, void *user_ctx);
+void ux_gen_wait_continue(void);
 
 /* Presents the 24 BIP39 words (3 words/page x 8 pages), runs the 24-word
  * shuffled 2x2 verification quiz (with B-to-review-and-resume), and requires

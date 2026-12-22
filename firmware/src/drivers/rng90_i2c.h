@@ -28,7 +28,9 @@ bool rng90_probe(void);
 /* Acquires 32 fresh random bytes from the RNG90:
  *   Wake -> Verify wake token -> Random cmd (20 zero bytes) -> Poll/Read 35B
  *   -> Verify length + CRC-16 + status -> Sleep.
- * Fail-closed: returns negative xorbit_err_t on any fault. */
+ * Transient wake/NACK/timeout/CRC faults are retried up to 3 times (including
+ * immediately after rng90_probe() has put the device back to sleep).
+ * Fail-closed: returns negative xorbit_err_t on any persistent fault. */
 xorbit_err_t rng90_get_random(uint8_t rnd_out[XORBIT_RNG90_OUT_BYTES]);
 
 /* Bench helper: acquires 32 random bytes optionally keeping device awake

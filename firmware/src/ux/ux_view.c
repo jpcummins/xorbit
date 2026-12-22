@@ -16,6 +16,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifndef XORBIT_FIRMWARE_VERSION
+#define XORBIT_FIRMWARE_VERSION "0.1.0"
+#endif
+
 /* =========================================================================
  * Viewport Metrics Helper
  * ========================================================================= */
@@ -109,13 +113,16 @@ void ux_view_boot_splash(void) {
     viewport_t vp = get_viewport();
     gfx_clear(COL_BG);
 
+    char ver_line[64];
+    snprintf(ver_line, sizeof(ver_line), "xorbit %s", XORBIT_FIRMWARE_VERSION);
+
     if (!vp.tall) {
         gfx_stroke_rect(6, 6, vp.w - 12, vp.h - 12, COL_BORDER, 2);
         gfx_draw_text_centered("xorbit", 24, COL_CYAN, 3, 0, vp.w);
         gfx_hline(44, 52, vp.w - 88, COL_DIV_BLUE1);
         gfx_draw_text_centered("24-WORD BIP39 GENERATOR", 62, COL_WHITE, 1, 0, vp.w);
         gfx_draw_text_centered("AIRGAPPED  *  FAIL-CLOSED", 76, COL_SLATE_300, 1, 0, vp.w);
-        gfx_draw_text_centered("xorbit-pi  RP2350", 108, COL_SLATE_500, 1, 0, vp.w);
+        gfx_draw_text_centered(ver_line, 108, COL_SLATE_500, 1, 0, vp.w);
     } else {
         int cy = vp.h / 2;
         int logo_scale = (gfx_measure_text("xorbit", 4) <= vp.w - 32) ? 4 : 3;
@@ -129,7 +136,7 @@ void ux_view_boot_splash(void) {
                                COL_WHITE, 1, 0, vp.w);
         gfx_draw_text_centered("AIRGAPPED  *  FAIL-CLOSED", logo_y + logo_h + 42,
                                COL_SLATE_300, 1, 0, vp.w);
-        gfx_draw_text_centered("xorbit-pi  RP2350", vp.h - 36, COL_SLATE_500, 1, 0, vp.w);
+        gfx_draw_text_centered(ver_line, vp.h - 36, COL_SLATE_500, 1, 0, vp.w);
     }
 
     display_flush();
@@ -614,7 +621,24 @@ void ux_view_generating(const ux_gen_vm_t *vm) {
         gfx_hline(10, y + div_off, vp.w - 20, COL_DIV_ROW);
     }
 
-    gfx_draw_footer("Please wait...", "Fail-closed", COL_SLATE_200);
+    bool all_ok   = (vm->step_count > 0U);
+    bool any_fail = false;
+    for (uint8_t i = 0U; i < vm->step_count; i++) {
+        if (vm->status[i] != (uint8_t)XORBIT_STEP_OK) {
+            all_ok = false;
+        }
+        if (vm->status[i] == (uint8_t)XORBIT_STEP_FAIL) {
+            any_fail = true;
+        }
+    }
+
+    if (all_ok) {
+        gfx_draw_footer("Press A to continue", "Complete", COL_GREEN);
+    } else if (any_fail) {
+        gfx_draw_footer("Entropy failed", "FAILED", COL_RED);
+    } else {
+        gfx_draw_footer("Please wait...", "Fail-closed", COL_SLATE_200);
+    }
     display_flush();
 }
 

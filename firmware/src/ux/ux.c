@@ -503,6 +503,19 @@ void ux_gen_progress_cb(uint8_t step_index, xorbit_step_status_t status, void *u
     }
 }
 
+void ux_gen_wait_continue(void) {
+    /* Keep the completed generation screen visible until an explicit fresh
+     * button press. Release events are ignored so a button held from the
+     * previous screen cannot auto-dismiss this one. */
+    for (;;) {
+        input_event_t ev = input_poll();
+        if (ev == INPUT_A_DOWN || ev == INPUT_B_DOWN || ev == INPUT_PRESS) {
+            return;
+        }
+        sleep_ms(5U);
+    }
+}
+
 /* =========================================================================
  * 6. MNEMONIC VIEW + 24-WORD QUIZ + WIPE CONFIRM
  * ========================================================================= */

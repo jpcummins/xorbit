@@ -36,12 +36,20 @@ static void cmd_selftest(void) {
     err = rp2350_trng_read_blocks(trng_raw);
     printf("RP2350 TRNG : %s (err=%d)\n", (err == XORBIT_OK) ? "PASS" : "FAIL", (int)err);
 
-    /* 3. Optional RNG90 probe + Random */
-    bool present = rng90_probe();
+    /* 3. Optional RNG90 Random (includes Wake + CRC) then probe if needed.
+     * Avoid rng90_probe() immediately followed by Random: probe puts the chip
+     * back to sleep, and the back-to-back sleep->wake used to NACK. */
+    uint8_t rnd[XORBIT_RNG90_OUT_BYTES];
+    err = rng90_get_random(rnd);
+    bool present = (err == XORBIT_OK);
+    if (!present) {
+        present = rng90_probe();
+    }
     printf("RNG90 Probe : %s\n", present ? "PRESENT (0x40)" : "ABSENT");
     if (present) {
-        uint8_t rnd[XORBIT_RNG90_OUT_BYTES];
-        err = rng90_get_random(rnd);
+        if (err != XORBIT_OK) {
+            err = rng90_get_random(rnd);
+        }
         printf("RNG90 Random: %s (err=%d)\n", (err == XORBIT_OK) ? "PASS" : "FAIL", (int)err);
         xorbit_zeroize(rnd, sizeof(rnd));
     }

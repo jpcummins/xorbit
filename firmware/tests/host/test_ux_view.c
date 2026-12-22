@@ -206,6 +206,13 @@ static void exercise_viewport(int w, int h, uint8_t expected_wpp) {
     ux_view_generating(&gvm);
     CHECK(count_non_bg_pixels(COL_BG) > 100U, "generating view drew content");
 
+    /* Completed pipeline state (shows "Press A to continue" footer) */
+    for (uint8_t i = 0U; i < gvm.step_count; i++) {
+        gvm.status[i] = (uint8_t)XORBIT_STEP_OK;
+    }
+    ux_view_generating(&gvm);
+    CHECK(count_non_bg_pixels(COL_BG) > 100U, "completed generating view drew content");
+
     /* 6. Mnemonic pages, quiz intro, quiz question, wipe confirm */
     uint16_t words[XORBIT_BIP39_WORD_COUNT];
     for (uint8_t i = 0U; i < XORBIT_BIP39_WORD_COUNT; i++) {

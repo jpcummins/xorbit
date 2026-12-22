@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 
 option(XORBIT_BUILD_HOST_TESTS "Build native host unit tests (no Pico SDK required)" OFF)
 option(XORBIT_ENABLE_SANITIZERS "Enable ASan + UBSan for host unit tests" ON)
+set(XORBIT_FIRMWARE_VERSION "0.1.0" CACHE STRING "Firmware version shown on boot splash and in binary metadata")
 
 set(XORBIT_WARNING_FLAGS
     -Wall
@@ -75,6 +76,9 @@ if(XORBIT_BUILD_HOST_TESTS)
         src/ux/ux_view.c
     )
     target_link_libraries(test_ux_view PRIVATE xorbit_host_core)
+    target_compile_definitions(test_ux_view PRIVATE
+        XORBIT_FIRMWARE_VERSION="${XORBIT_FIRMWARE_VERSION}"
+    )
     target_compile_options(test_ux_view PRIVATE ${XORBIT_WARNING_FLAGS})
     add_test(NAME test_ux_view COMMAND test_ux_view)
 
@@ -191,11 +195,14 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
         src/apps/main_release.c
     )
     target_include_directories(${REL_TGT} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(${REL_TGT} PRIVATE
+        XORBIT_FIRMWARE_VERSION="${XORBIT_FIRMWARE_VERSION}"
+    )
     target_link_libraries(${REL_TGT} PRIVATE xorbit_entropy ${XORBIT_PICO_LIBS})
     pico_set_linker_script(${REL_TGT} "${XORBIT_LINKER_SCRIPT}")
     target_link_options(${REL_TGT} PRIVATE "-Wl,--build-id=none")
     pico_set_program_name(${REL_TGT} "xorbit-pi-release-${BOARD_SUFFIX}")
-    pico_set_program_version(${REL_TGT} "0.1.0")
+    pico_set_program_version(${REL_TGT} "${XORBIT_FIRMWARE_VERSION}")
     pico_enable_stdio_usb(${REL_TGT} 0)
     pico_enable_stdio_uart(${REL_TGT} 0)
     pico_add_extra_outputs(${REL_TGT})
@@ -207,11 +214,14 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
         src/apps/main_bench.c
     )
     target_include_directories(${BENCH_TGT} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(${BENCH_TGT} PRIVATE
+        XORBIT_FIRMWARE_VERSION="${XORBIT_FIRMWARE_VERSION}"
+    )
     target_link_libraries(${BENCH_TGT} PRIVATE xorbit_entropy ${XORBIT_PICO_LIBS})
     pico_set_linker_script(${BENCH_TGT} "${XORBIT_LINKER_SCRIPT}")
     target_link_options(${BENCH_TGT} PRIVATE "-Wl,--build-id=none")
     pico_set_program_name(${BENCH_TGT} "xorbit-pi-bench-${BOARD_SUFFIX}")
-    pico_set_program_version(${BENCH_TGT} "0.1.0")
+    pico_set_program_version(${BENCH_TGT} "${XORBIT_FIRMWARE_VERSION}")
     pico_enable_stdio_usb(${BENCH_TGT} 1)
     pico_enable_stdio_uart(${BENCH_TGT} 0)
     pico_add_extra_outputs(${BENCH_TGT})
