@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify GPG Detached Signatures and SHA-256 Digests for Xorbit-Pi Firmware
+# Verify GPG Detached Signatures and SHA-256 Digests for xorbit-pi Firmware
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Verifies firmware release artifacts (<16-hex-key-id>-<artifact>.asc) in an
@@ -31,7 +31,7 @@ usage() {
     cat <<EOF
 Usage: $0 [OPTIONS] [TARGET_DIR_OR_FILE]
 
-Verify Xorbit-Pi key-ID-prefixed GPG detached signatures (<KEY_ID>-<file>.asc)
+Verify xorbit-pi key-ID-prefixed GPG detached signatures (<KEY_ID>-<file>.asc)
 and SHA-256 checksums against an isolated keyring pinned to the maintainer's
 full 40-hex GPG primary fingerprint.
 

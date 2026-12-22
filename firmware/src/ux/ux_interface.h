@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Narrow UX Interface Contract
+ * xorbit-pi Narrow UX Interface Contract
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Viewport-independent contract supporting multiple Waveshare Pico-LCD boards

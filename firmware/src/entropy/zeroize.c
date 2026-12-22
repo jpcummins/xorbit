@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Constant-Time Comparison & Compiler-Barrier Memory Zeroization
+ * xorbit-pi Constant-Time Comparison & Compiler-Barrier Memory Zeroization
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "xorbit_entropy.h"

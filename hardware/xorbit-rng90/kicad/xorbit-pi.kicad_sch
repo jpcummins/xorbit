@@ -2,10 +2,10 @@
   (uuid "3a2b2a16-afec-5c90-a5a9-49f58a67f7bc")
   (paper "A4")
   (title_block
-  (title "Xorbit-Pi Rev A - RNG90 Pass-Through Add-on")
+  (title "xorbit-pi Rev A - RNG90 Pass-Through Add-on")
   (date "2026-11-24")
   (rev "A")
-  (company "Xorbit-Pi")
+  (company "xorbit-pi")
   (comment 1 "RNG90-SSVDA-T on I2C0 (GP4/GP5) with 3.3k pull-ups and 100nF + 1uF decoupling")
   (comment 2 "Powered from Raspberry Pi Pico 2 3V3 rail (Pin 36); unit powered via Pico USB port")
 )

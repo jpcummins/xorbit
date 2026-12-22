@@ -1,11 +1,11 @@
-# Xorbit-Pi Rev A — Optional RNG90 Add-on Board
+# xorbit-pi Rev A — Optional RNG90 Add-on Board
 
 An optional, open-source `51 × 21 mm` pass-through PCB that sandwiches between a
 Raspberry Pi Pico 2 and a Waveshare Pico-LCD display to add a dedicated
 Microchip **RNG90** (`RNG90-SSVDA-T`) hardware random-number generator over
 I2C0 (`GP4`/`GP5`, address `0x40`).
 
-The standard 2-board Xorbit setup (Pico 2 + Waveshare Pico-LCD) requires no
+The standard 2-board xorbit setup (Pico 2 + Waveshare Pico-LCD) requires no
 custom PCB and no soldering. Build this board only if you want a third
 independent entropy source for 3-Source XOR mode.
 

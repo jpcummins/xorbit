@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Dice Entropy Validation & Streaming SHA-256
+ * xorbit-pi Dice Entropy Validation & Streaming SHA-256
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Accepts raw ASCII characters '1'..'6' (0x31..0x36) with no prefix and no

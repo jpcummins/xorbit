@@ -1,4 +1,4 @@
-# Xorbit Firmware
+# xorbit Firmware
 
 Bare-metal C firmware for the Raspberry Pi Pico 2 (RP2350) implementing an
 offline, airgapped 24-word BIP-39 mnemonic generator.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deterministic Docker Build Script for Xorbit-Pi Firmware (RP2350)
+# Deterministic Docker Build Script for xorbit-pi Firmware (RP2350)
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Usage:

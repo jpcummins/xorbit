@@ -17,7 +17,7 @@ body:
         - Firmware (entropy core)
         - Firmware (drivers / UX / hardening)
         - Docker build / signing / verification scripts
-        - Hardware (Xorbit-Pi Rev A RNG90 board)
+        - Hardware (xorbit-pi Rev A RNG90 board)
         - Documentation
     validations:
       required: true

@@ -1,4 +1,4 @@
-# Xorbit-Pi Firmware Plan
+# xorbit-pi Firmware Plan
 
 > **Document status:** This file is the original architecture blueprint and
 > phased roadmap. For what is currently implemented in the tree (including
@@ -8,7 +8,7 @@
 > `docs/SECURITY_MODEL.md`, and `docs/PROVISIONING.md`—are tracked for Phase 4
 > and are not yet implemented.
 
-**Target Hardware:** Raspberry Pi Pico 2 (RP2350) + Waveshare Pico-LCD-1.14 (240×135 IPS) or Pico-LCD-1.3 (240×240 IPS), with optional Xorbit-Pi Rev A RNG90 Pass-Through Board (3-board upgrade)  
+**Target Hardware:** Raspberry Pi Pico 2 (RP2350) + Waveshare Pico-LCD-1.14 (240×135 IPS) or Pico-LCD-1.3 (240×240 IPS), with optional xorbit-pi Rev A RNG90 Pass-Through Board (3-board upgrade)  
 **Hardware Reference:** `../hardware/xorbit-rng90` (`PROJECT_PLAN.md`, `HARDWARE_DESIGN.md`, `SCHEMATIC.md`)  
 **Language & SDK:** Bare-metal C (`pico-sdk`), minimal abstractions  
 **License:** BSD 3-Clause (see the repository root)
@@ -57,7 +57,7 @@
 - Collect **4 consecutive 192-bit `EHR_DATA[0..5]` blocks** (96 bytes = 768 bits, exceeding the 2-block / 48-byte minimum in `../hardware/xorbit-rng90/PROJECT_PLAN.md`), polling `RNG_ISR` on every block and **immediately aborting** on timeout or any `VN_ERR`, `CRNGT_ERR`, or `AUTOCORR_ERR`.
 - Condition with domain-separated SHA-256:
   ```text
-  rp2350_digest = SHA-256("Xorbit-Pi rp2350-trng v1" || ehr_bytes[0..95])
+  rp2350_digest = SHA-256("xorbit-pi rp2350-trng v1" || ehr_bytes[0..95])
   ```
 
 ### 2.3 Microchip RNG90 (`src/drivers/rng90.c`) *(3-Source Mode Only)*

@@ -80,8 +80,8 @@ static void test_trng_conditioning_domain_tag(void) {
     uint8_t raw[XORBIT_TRNG_RAW_BYTES];
     fill_mock_trng_raw(raw);
 
-    /* Independent computation: SHA-256("Xorbit-Pi rp2350-trng v1" || raw[0..95]) */
-    const char *tag = "Xorbit-Pi rp2350-trng v1";
+    /* Independent computation: SHA-256("xorbit-pi rp2350-trng v1" || raw[0..95]) */
+    const char *tag = "xorbit-pi rp2350-trng v1";
     uint8_t expected_in[24 + XORBIT_TRNG_RAW_BYTES];
     memcpy(expected_in, tag, 24U);
     memcpy(expected_in + 24U, raw, XORBIT_TRNG_RAW_BYTES);

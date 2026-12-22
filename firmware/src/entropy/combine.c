@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Strict, Separated Entropy Combiners
+ * xorbit-pi Strict, Separated Entropy Combiners
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Four strictly separated entry points — zero silent fallback between modes:

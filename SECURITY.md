@@ -1,6 +1,6 @@
 # Security Policy
 
-Xorbit is beta software. Please do not include real recovery phrases, private
+xorbit is beta software. Please do not include real recovery phrases, private
 keys, or other secret material in a report.
 
 ## Routine, non-sensitive concerns

@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Viewport-Independent RGB565 Bitmap Renderer
+ * xorbit-pi Viewport-Independent RGB565 Bitmap Renderer
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "gfx.h"

@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Pure-C FIPS 180-4 SHA-256 Implementation
+ * xorbit-pi Pure-C FIPS 180-4 SHA-256 Implementation
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Self-contained, constant-time, zero-dependency reference SHA-256 used both

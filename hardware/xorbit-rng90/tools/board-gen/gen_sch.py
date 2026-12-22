@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
-"""Xorbit-Pi Rev A schematic generator.
+"""xorbit-pi Rev A schematic generator.
 
 Simplified RNG90 pass-through add-on board for the Raspberry Pi Pico 2.
 Exposes the Microchip RNG90-SSVDA-T over I2C0 (GP4/GP5) powered from the
@@ -519,10 +519,10 @@ class Sch:
         body += "".join(self.no_connects) + "".join(self.instances) + "".join(self.texts)
         title = (
             '(title_block\n'
-            '  (title "Xorbit-Pi Rev A - RNG90 Pass-Through Add-on")\n'
+            '  (title "xorbit-pi Rev A - RNG90 Pass-Through Add-on")\n'
             '  (date "2026-11-24")\n'
             '  (rev "A")\n'
-            '  (company "Xorbit-Pi")\n'
+            '  (company "xorbit-pi")\n'
             '  (comment 1 "RNG90-SSVDA-T on I2C0 (GP4/GP5) with 3.3k pull-ups and 100nF + 1uF decoupling")\n'
             '  (comment 2 "Powered from Raspberry Pi Pico 2 3V3 rail (Pin 36); unit powered via Pico USB port")\n'
             ')\n')
@@ -700,7 +700,7 @@ def main():
     sym_table = (
         '(sym_lib_table\n'
         '  (version 7)\n'
-        '  (lib (name "xorbit_pi")(type "KiCad")(uri "${KIPRJMOD}/xorbit-pi.kicad_sym")(options "")(descr "Xorbit-Pi project symbols"))\n'
+        '  (lib (name "xorbit_pi")(type "KiCad")(uri "${KIPRJMOD}/xorbit-pi.kicad_sym")(options "")(descr "xorbit-pi project symbols"))\n'
         ')\n'
     )
     with open(os.path.join(OUT_DIR, "sym-lib-table"), "w") as f:

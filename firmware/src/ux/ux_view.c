@@ -1,8 +1,8 @@
 /*
- * Xorbit-Pi Viewport-Adaptive UX Presenter
+ * xorbit-pi Viewport-Adaptive UX Presenter
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * Renders all Xorbit-Pi screens against the hardware-agnostic display/gfx layer.
+ * Renders all xorbit-pi screens against the hardware-agnostic display/gfx layer.
  * Adapts layout metrics to the active viewport:
  *   - Compact wide (h < 180, e.g. Pico-LCD-1.14 240x135): 1:1 validated layout,
  *     side-by-side dice entry, 3 words/page x 8 pages.
@@ -115,7 +115,7 @@ void ux_view_boot_splash(void) {
         gfx_hline(44, 52, vp.w - 88, COL_DIV_BLUE1);
         gfx_draw_text_centered("24-WORD BIP39 GENERATOR", 62, COL_WHITE, 1, 0, vp.w);
         gfx_draw_text_centered("AIRGAPPED  *  FAIL-CLOSED", 76, COL_SLATE_300, 1, 0, vp.w);
-        gfx_draw_text_centered("XORBIT-PI  RP2350", 108, COL_SLATE_500, 1, 0, vp.w);
+        gfx_draw_text_centered("xorbit-pi  RP2350", 108, COL_SLATE_500, 1, 0, vp.w);
     } else {
         int cy = vp.h / 2;
         int logo_scale = (gfx_measure_text("xorbit", 4) <= vp.w - 32) ? 4 : 3;
@@ -129,7 +129,7 @@ void ux_view_boot_splash(void) {
                                COL_WHITE, 1, 0, vp.w);
         gfx_draw_text_centered("AIRGAPPED  *  FAIL-CLOSED", logo_y + logo_h + 42,
                                COL_SLATE_300, 1, 0, vp.w);
-        gfx_draw_text_centered("XORBIT-PI  RP2350", vp.h - 36, COL_SLATE_500, 1, 0, vp.w);
+        gfx_draw_text_centered("xorbit-pi  RP2350", vp.h - 36, COL_SLATE_500, 1, 0, vp.w);
     }
 
     display_flush();

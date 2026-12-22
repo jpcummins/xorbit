@@ -1,10 +1,10 @@
-# Xorbit-Pi Rev A Optional RNG90 Add-on Board
+# xorbit-pi Rev A Optional RNG90 Add-on Board
 
 **Status:** Optional add-on board; schematic captured 2026-11-24 — see `SCHEMATIC.md` and the KiCad project in `kicad/` (ERC-clean with 0 errors and 0 warnings, netlist-verified). PCB laid out, routed, and **frozen 2026-11-24**: DRC clean (0 errors, 0 warnings, 0 unconnected), matches the schematic (parity check), every pad's net verified against the design intent. The KiCad files in `kicad/` are the source of truth. Fabrication outputs are in `fab/`. See "PCB layout (Rev A)" below.
 
 ## Purpose
 
-The standard Xorbit-Pi build requires only two off-the-shelf boards—a **Raspberry Pi Pico 2** and a **Waveshare Pico-LCD-1.14** display/input module—plugged directly together.
+The standard xorbit-pi build requires only two off-the-shelf boards—a **Raspberry Pi Pico 2** and a **Waveshare Pico-LCD-1.14** display/input module—plugged directly together.
 
 This document specifies the **optional** custom Pico add-on board for builders who want to add a dedicated **Microchip RNG90** hardware random-number generator as a third independent entropy source. When installed, it sits between the Pico 2 and the Waveshare Pico-LCD-1.14 as a pass-through stacking board, while the unit remains powered through the Pico 2's USB port.
 

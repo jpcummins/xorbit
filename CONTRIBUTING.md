@@ -1,6 +1,6 @@
-# Contributing to Xorbit
+# Contributing to xorbit
 
-Thank you for your interest in contributing to Xorbit!
+Thank you for your interest in contributing to xorbit!
 
 > **Security reminder:** Please never post real seed phrases, private keys, or
 > sensitive vulnerability details in public issues or pull requests. For
@@ -58,5 +58,5 @@ zero warnings.
 
 ## License
 
-By contributing to Xorbit, you agree that your contributions will be licensed
+By contributing to xorbit, you agree that your contributions will be licensed
 under the BSD 3-Clause License (see [`LICENSE`](LICENSE)).

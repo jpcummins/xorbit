@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Production Firmware Entry Point (pico-release)
+ * xorbit-pi Production Firmware Entry Point (pico-release)
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Lifecycle:

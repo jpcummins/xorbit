@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Dual HW+SW SHA-256 Cross-Check
+ * xorbit-pi Dual HW+SW SHA-256 Cross-Check
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * When a hardware SHA-256 backend is registered (RP2350 target), every hash is

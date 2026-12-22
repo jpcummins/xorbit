@@ -1,8 +1,8 @@
-# Xorbit
+# xorbit
 
-![Xorbit 2-board build: back showing the Raspberry Pi Pico 2 (left) and front showing the Waveshare Pico-LCD-1.3 running the 2-Source dice entry screen (right)](assets/xorbit.jpg)
+![xorbit 2-board build: back showing the Raspberry Pi Pico 2 (left) and front showing the Waveshare Pico-LCD-1.3 running the 2-Source dice entry screen (right)](assets/xorbit.jpg)
 
-Xorbit is a pocket-sized, offline 24-word BIP-39 seed generator built on a
+xorbit is a pocket-sized, offline 24-word BIP-39 seed generator built on a
 Raspberry Pi Pico 2 and a Waveshare LCD module. It mixes your physical dice
 rolls with onboard hardware randomness so you never have to bet everything on a
 single entropy source. If you're the fully paranoid tin-foil-hat type, there's
@@ -12,7 +12,7 @@ independent source.
 It's designed to do one thing well: generate mnemonics completely offline. It's
 not a wallet and it doesn't sign transactions.
 
-> **Heads up — Xorbit is in beta.** Please don't use it for real funds yet—even
+> **Heads up — xorbit is in beta.** Please don't use it for real funds yet—even
 > as one key in a multisig setup—unless you've reviewed and trust the source,
 > hardware, toolchain, and build yourself. Multisig reduces single points of
 > failure, not the need to trust how each key is generated.
@@ -25,12 +25,12 @@ Raspberry Pi Pico 2 is also a great fit out of the box: it has no radios (no
 Wi-Fi or Bluetooth), hardware SHA-256 (used to double-check software results),
 an onboard hardware RNG, and Secure Boot.
 
-You can put Xorbit together two ways:
+You can put xorbit together two ways:
 
 - **2-board setup (no soldering):** Plug a Raspberry Pi Pico 2 (with headers)
   straight into a Waveshare Pico-LCD-1.14 (240×135) or Pico-LCD-1.3 (240×240).
   No soldering required.
-- **3-board setup (optional RNG90):** Sandwich the Xorbit-Pi Rev A pass-through
+- **3-board setup (optional RNG90):** Sandwich the xorbit-pi Rev A pass-through
   board between the Pico 2 and the display to add a dedicated Microchip RNG90.
 
 KiCad sources, BOMs, and fab-ready files live in

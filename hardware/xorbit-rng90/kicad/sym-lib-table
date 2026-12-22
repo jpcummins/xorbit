@@ -1,4 +1,4 @@
 (sym_lib_table
   (version 7)
-  (lib (name "xorbit_pi")(type "KiCad")(uri "${KIPRJMOD}/xorbit-pi.kicad_sym")(options "")(descr "Xorbit-Pi project symbols"))
+  (lib (name "xorbit_pi")(type "KiCad")(uri "${KIPRJMOD}/xorbit-pi.kicad_sym")(options "")(descr "xorbit-pi project symbols"))
 )

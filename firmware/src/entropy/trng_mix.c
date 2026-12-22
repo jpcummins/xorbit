@@ -1,15 +1,15 @@
 /*
- * Xorbit-Pi RP2350 Hardware TRNG Conditioning
+ * xorbit-pi RP2350 Hardware TRNG Conditioning
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Conditions 96 bytes (4 x 192-bit EHR_DATA blocks) from the RP2350 Arm
  * TrustZone TRNG peripheral with domain-separated Dual HW+SW SHA-256:
- *   rp2350_digest = SHA-256("Xorbit-Pi rp2350-trng v1" || ehr_bytes[0..95])
+ *   rp2350_digest = SHA-256("xorbit-pi rp2350-trng v1" || ehr_bytes[0..95])
  */
 #include "xorbit_entropy.h"
 #include <string.h>
 
-static const char TRNG_DOMAIN_TAG[] = "Xorbit-Pi rp2350-trng v1";
+static const char TRNG_DOMAIN_TAG[] = "xorbit-pi rp2350-trng v1";
 #define TRNG_DOMAIN_TAG_LEN (sizeof(TRNG_DOMAIN_TAG) - 1U) /* 24 bytes */
 
 xorbit_err_t xorbit_trng_condition(const uint8_t ehr_bytes[XORBIT_TRNG_RAW_BYTES],

@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Viewport-Independent UX Presenter Contract
+ * xorbit-pi Viewport-Independent UX Presenter Contract
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Separates the UX state machine (ux.c) from display rendering (ux_view.c).

@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi BIP39 24-Word English Encoder
+ * xorbit-pi BIP39 24-Word English Encoder
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Encodes 256 bits of entropy + 8-bit SHA-256 checksum (264 bits total) into

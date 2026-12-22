@@ -1,10 +1,10 @@
-# Handoff Brief — Xorbit-Pi Rev A Optional RNG90 Add-on Board
+# Handoff Brief — xorbit-pi Rev A Optional RNG90 Add-on Board
 
 **Status:** Rev A PCB simplified and frozen 2026-11-24; reframed as optional add-on 2026-11-30.
 
 ## 1. The project in one paragraph
 
-Xorbit-Pi is an offline, open-source BIP39 mnemonic generator. Its standard
+xorbit-pi is an offline, open-source BIP39 mnemonic generator. Its standard
 build uses just two off-the-shelf boards—a **Raspberry Pi Pico 2** and a
 **Waveshare Pico-LCD-1.14** display/input module—powered directly through the
 Pico 2's onboard USB port. For builders who want a third independent entropy

@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Hardware-Agnostic Display HAL
+ * xorbit-pi Hardware-Agnostic Display HAL
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Decouples gfx, ux_view, harden, and apps from specific LCD controllers and

@@ -1,4 +1,4 @@
-# Xorbit-Pi Project Plan
+# xorbit-pi Project Plan
 
 **Status:** Two-board baseline + optional Rev A RNG90 add-on (Rev A PCB frozen)  
 **Last updated:** 2026-12-17
@@ -10,7 +10,7 @@ Build an offline, open-source, reproducible mnemonic generator based on the Rasp
 The hardware architecture supports two stack configurations powered via the Pico 2's USB port:
 
 1. **Standard 2-board build (off-the-shelf, no soldering):** A **Raspberry Pi Pico 2** (e.g., Pico 2 H with pre-soldered headers) plugged directly into a **Waveshare Pico-LCD-1.14** display/input module. Combines physical dice rolls with the RP2350 hardware TRNG.
-2. **Optional 3-board build (advanced / custom PCB):** Inserts the open-source **Xorbit-Pi Rev A RNG90 pass-through board** between the Pico 2 and the Pico-LCD-1.14, adding a dedicated Microchip RNG90 hardware RNG as a third independent entropy source.
+2. **Optional 3-board build (advanced / custom PCB):** Inserts the open-source **xorbit-pi Rev A RNG90 pass-through board** between the Pico 2 and the Pico-LCD-1.14, adding a dedicated Microchip RNG90 hardware RNG as a third independent entropy source.
 
 ## Current design direction
 
@@ -34,7 +34,7 @@ For each generation session, the user explicitly selects one mode (no automatic 
 1. **Dice collection** *(2-Source XOR, 3-Source XOR, and Dice-Only modes)*: Collect and validate at least 100 dice results, each in the range `'1'`–`'6'`. Stream the raw ASCII digits directly into SHA-256 (matching standard Bitcoin dice tools such as `printf '...' | sha256sum`) to produce a 32-byte `dice_digest`.
 2. **RP2350 hardware TRNG** *(2-Source XOR, 3-Source XOR, and RNG-Only modes)*: With hardware health checks enabled (`trng_debug_control = 0`), collect at least two 192-bit (24-byte) `EHR_DATA` blocks (firmware targets 4 blocks / 96 bytes), checking `RNG_ISR` on each block and aborting on timeout or `VN_ERR`, `CRNGT_ERR`, or `AUTOCORR_ERR`, then condition with domain-tagged SHA-256:
    ```text
-   rp2350_digest = SHA-256("Xorbit-Pi rp2350-trng v1" || ehr_bytes)
+   rp2350_digest = SHA-256("xorbit-pi rp2350-trng v1" || ehr_bytes)
    ```
 3. **Microchip RNG90** *(3-Source XOR mode only)*: Wake the RNG90, verify the wake status token (`0x04, 0x11, 0x33, 0x43`), and issue a fresh `Random` command (`OpCode 0x16, Param1 0x00, Param2 0x0000`, plus twenty `0x00` data bytes). Verify the 35-byte response packet length (`0x23`) and CRC-16, ensure no self-test (`0x07`) or SP 800-90B health-test (`0x08`) error occurred, extract the 32-byte `rng90_output`, and put the RNG90 back to sleep (`Word Address 0x01`).
 4. **Combine according to the explicitly selected mode:**

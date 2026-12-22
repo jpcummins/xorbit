@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Board / Display Profile Selector
+ * xorbit-pi Board / Display Profile Selector
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Select the target board at compile time via CMake compile definitions:

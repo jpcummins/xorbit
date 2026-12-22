@@ -142,7 +142,7 @@ set(XORBIT_BOARD_DRIVER_SOURCES
     src/drivers/input.c
 )
 
-# Apply strict warning flags strictly to Xorbit-Pi sources (not Pico SDK / TinyUSB)
+# Apply strict warning flags strictly to xorbit-pi sources (not Pico SDK / TinyUSB)
 set(XORBIT_ALL_OWN_SOURCES
     ${XORBIT_SHARED_SOURCES}
     ${XORBIT_BOARD_DRIVER_SOURCES}

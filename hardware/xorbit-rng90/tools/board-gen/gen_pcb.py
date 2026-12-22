@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
-"""Xorbit-Pi Rev A board generator (pcbnew API).
+"""xorbit-pi Rev A board generator (pcbnew API).
 
 Builds the simplified RNG90 pass-through add-on board (51 x 21 mm, Pico 2 form
 factor). Footprints, values, nets, and schematic links all come from the

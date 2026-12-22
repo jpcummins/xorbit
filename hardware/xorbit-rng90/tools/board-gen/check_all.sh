@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Full verification chain for the Xorbit-Pi Rev A design. Stops on the first failure.
+# Full verification chain for the xorbit-pi Rev A design. Stops on the first failure.
 # SPDX-License-Identifier: BSD-3-Clause
 set -euo pipefail
 cd "$(dirname "$0")"

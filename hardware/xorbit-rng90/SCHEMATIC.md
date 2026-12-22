@@ -1,4 +1,4 @@
-# Xorbit-Pi Rev A Schematic
+# xorbit-pi Rev A Schematic
 
 **Status:** Captured 2026-11-24 in `kicad/xorbit-pi.kicad_sch` (KiCad 10 format, A4 sheet).
 ERC-clean (**0 errors, 0 warnings**) and **netlist-verified** against the design

@@ -1,4 +1,4 @@
-# Pinned Reproducible Build Environment for Xorbit-Pi Firmware (RP2350)
+# Pinned Reproducible Build Environment for xorbit-pi Firmware (RP2350)
 # SPDX-License-Identifier: BSD-3-Clause
 
 # Pin base image by digest for reproducible builds across time

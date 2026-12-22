@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GPG Detached-Signature Release Signing Script for Xorbit-Pi Firmware
+# GPG Detached-Signature Release Signing Script for xorbit-pi Firmware
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Creates key-ID-prefixed ASCII-armored detached GPG signatures

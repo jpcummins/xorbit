@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Viewport-Independent UX State Machine
+ * xorbit-pi Viewport-Independent UX State Machine
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Owns all UX state transitions, input handling, hold timers, shuffled quiz

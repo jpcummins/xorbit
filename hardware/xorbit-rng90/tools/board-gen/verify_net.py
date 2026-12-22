@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
-"""Verify the generated netlist against the Xorbit-Pi Rev A design intent."""
+"""Verify the generated netlist against the xorbit-pi Rev A design intent."""
 import os
 import re
 import sys

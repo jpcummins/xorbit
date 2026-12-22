@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi RP2350 Linker Script (Strict W^X + Dedicated .secret_bss)
+ * xorbit-pi RP2350 Linker Script (Strict W^X + Dedicated .secret_bss)
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Based on pico-sdk rp2350/memmap_default.ld with two security-critical changes:

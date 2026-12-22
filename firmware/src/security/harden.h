@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi RP2350 Hardening & Wipe/Halt Routines
+ * xorbit-pi RP2350 Hardening & Wipe/Halt Routines
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #ifndef XORBIT_HARDEN_H

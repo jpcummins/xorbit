@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Bench & Hardware Bring-Up Firmware (pico-bench)
+ * xorbit-pi Bench & Hardware Bring-Up Firmware (pico-bench)
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Links the exact unmodified production entropy and driver .c files and
@@ -24,7 +24,7 @@
 #include <string.h>
 
 static void cmd_selftest(void) {
-    printf("=== XORBIT-PI BENCH SELFTEST ===\n");
+    printf("=== xorbit-pi BENCH SELFTEST ===\n");
 
     /* 1. Dual HW+SW SHA-256 test ("abc") */
     uint8_t digest[XORBIT_SHA256_DIGEST_SIZE];

@@ -1,4 +1,4 @@
-# Xorbit-Pi Rev A — fabrication outputs
+# xorbit-pi Rev A — fabrication outputs
 
 Exported 2026-11-24 from the frozen `kicad/xorbit-pi.kicad_pcb`.
 

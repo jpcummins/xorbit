@@ -1,6 +1,6 @@
-# Xorbit-Pi Auditable Entropy Core (`src/entropy/`)
+# xorbit-pi Auditable Entropy Core (`src/entropy/`)
 
-This directory contains the entire cryptographic and entropy-mixing core of Xorbit-Pi.
+This directory contains the entire cryptographic and entropy-mixing core of xorbit-pi.
 It has **zero dependencies** on `pico-sdk`, hardware peripherals, display drivers, or UX code, and can be audited end-to-end and unit-tested natively on any host C compiler.
 
 ## Files
@@ -10,7 +10,7 @@ It has **zero dependencies** on `pico-sdk`, hardware peripherals, display driver
 - `sha256_sw.c` — Self-contained pure-C FIPS 180-4 SHA-256 implementation.
 - `sha256_verify.c` — Dual HW+SW SHA-256 cross-check abstraction. On RP2350, every SHA-256 is computed in both hardware (`0x400F8000`) and software (`sha256_sw.c`) and compared in constant time; any mismatch fails closed (`XORBIT_ERR_SHA256_MISMATCH`).
 - `dice.c` — Validates raw ASCII `'1'..'6'` rolls (`>= 100` rolls, no prefix/newline, `printf '...' | sha256sum` compatible).
-- `trng_mix.c` — Domain-tagged SHA-256 conditioning of 4 × 192-bit (96 bytes) RP2350 `EHR_DATA` blocks: `SHA-256("Xorbit-Pi rp2350-trng v1" || ehr_bytes[0..95])`.
+- `trng_mix.c` — Domain-tagged SHA-256 conditioning of 4 × 192-bit (96 bytes) RP2350 `EHR_DATA` blocks: `SHA-256("xorbit-pi rp2350-trng v1" || ehr_bytes[0..95])`.
 - `combine.c` — Four strictly separated derivation entry points with zero silent fallback:
   - `xorbit_derive_2src()`: `dice_digest XOR rp2350_digest`
   - `xorbit_derive_3src()`: `dice_digest XOR rp2350_digest XOR rng90_output`

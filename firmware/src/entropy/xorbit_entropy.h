@@ -1,5 +1,5 @@
 /*
- * Xorbit-Pi Auditable Entropy Core Public API
+ * xorbit-pi Auditable Entropy Core Public API
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Self-contained, zero-SDK, zero-UI cryptographic and entropy core.
@@ -137,7 +137,7 @@ xorbit_err_t xorbit_dice_hash_buffer(const uint8_t *ascii_rolls, size_t len,
  * ========================================================================= */
 
 /* Conditions 96 bytes (4 x 192-bit EHR_DATA blocks) with domain-tagged SHA-256:
- *   SHA-256("Xorbit-Pi rp2350-trng v1" || ehr_bytes[0..95]) */
+ *   SHA-256("xorbit-pi rp2350-trng v1" || ehr_bytes[0..95]) */
 xorbit_err_t xorbit_trng_condition(const uint8_t ehr_bytes[XORBIT_TRNG_RAW_BYTES],
                                    size_t ehr_len,
                                    uint8_t digest_out[XORBIT_SHA256_DIGEST_SIZE]);
