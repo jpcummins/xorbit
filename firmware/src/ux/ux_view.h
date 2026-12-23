@@ -105,6 +105,7 @@ uint8_t ux_view_words_per_page(void);
 
 /* Pure rendering entry points (each draws to framebuffer and flushes display). */
 void ux_view_boot_splash(void);
+void ux_view_glitch_warning(uint32_t trig_status);
 void ux_view_mode_select(const ux_mode_select_vm_t *vm);
 void ux_view_rng_warning(void);
 void ux_view_dice_entry(const ux_dice_entry_vm_t *vm);

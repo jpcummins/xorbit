@@ -4,6 +4,7 @@
  */
 #include "rng90_i2c.h"
 #include "rng90_proto.h"
+#include "entropy/xorbit_rcp.h"
 
 #include "hardware/gpio.h"
 #include "hardware/i2c.h"
@@ -55,14 +56,20 @@ static xorbit_err_t rng90_wake(void) {
     uint8_t rsp[RNG90_WAKE_RSP_LEN];
     int ret = i2c_read_timeout_us(RNG90_I2C_INST, RNG90_I2C_ADDR, rsp, sizeof(rsp),
                                   false, RNG90_I2C_TIMEOUT_US);
+    uint32_t ret_rcp = xorbit_rcp_opaque_u32((uint32_t)ret);
     if (ret != (int)sizeof(rsp)) {
         g_rng90_is_awake = false;
         return XORBIT_ERR_RNG90_NACK;
     }
-    if (!rng90_check_wake_token(rsp)) {
+    xorbit_rcp_iequal(ret_rcp, (uint32_t)sizeof(rsp));
+
+    xorbit_rbool_t wake_ok     = xorbit_rbool_from_bool(rng90_check_wake_token(rsp));
+    xorbit_rbool_t wake_ok_rcp = xorbit_rcp_opaque_u32(wake_ok);
+    if (wake_ok != XORBIT_RBOOL_TRUE) {
         g_rng90_is_awake = false;
         return XORBIT_ERR_RNG90_WAKE;
     }
+    xorbit_rcp_btrue(wake_ok_rcp);
 
     g_rng90_is_awake = true;
     return XORBIT_OK;
@@ -140,14 +147,17 @@ xorbit_err_t rng90_get_random_ex(uint8_t rnd_out[XORBIT_RNG90_OUT_BYTES], bool k
             waited_ms += RNG90_EXEC_POLL_MS;
         }
 
+        uint32_t rret_rcp = xorbit_rcp_opaque_u32((uint32_t)rret);
         if (rret != (int)sizeof(rsp)) {
             rng90_sleep();
             xorbit_zeroize(rsp, sizeof(rsp));
             last_err = XORBIT_ERR_RNG90_TIMEOUT;
             continue;
         }
+        xorbit_rcp_iequal(rret_rcp, (uint32_t)sizeof(rsp));
 
         xorbit_err_t perr = rng90_parse_random_rsp(rsp, sizeof(rsp), rnd_out);
+        uint32_t perr_rcp = xorbit_rcp_opaque_u32((uint32_t)perr);
         xorbit_zeroize(rsp, sizeof(rsp));
         if (perr != XORBIT_OK) {
             rng90_sleep();
@@ -158,6 +168,7 @@ xorbit_err_t rng90_get_random_ex(uint8_t rnd_out[XORBIT_RNG90_OUT_BYTES], bool k
             }
             return perr;
         }
+        xorbit_rcp_iequal(perr_rcp, (uint32_t)XORBIT_OK);
 
         if (!keep_awake) {
             rng90_sleep();

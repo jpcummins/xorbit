@@ -24,6 +24,12 @@ extern "C" {
 /* Shows the brief "xorbit" widescreen boot splash (900 ms or skip on press). */
 void ux_show_boot_splash(void);
 
+/* High-contrast boot-time tamper/glitch alert shown when POWMAN->CHIP_RESET
+ * reports HAD_GLITCH_DETECT or GLITCH_DETECTOR->TRIG_STATUS was latched.
+ * Returns true ONLY if the user explicitly presses A to acknowledge, or false
+ * if the user presses B to wipe & halt immediately. */
+bool ux_confirm_glitch_warning(uint32_t trig_status);
+
 /* Horizontal-scroll card carousel for explicit mode selection.
  * If rng90_present == false, the 3-Source XOR option is hidden from the menu. */
 xorbit_mode_t ux_select_mode(bool rng90_present);

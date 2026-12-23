@@ -7,22 +7,29 @@
 #include "drivers/rp2350_sha256.h"
 #include "drivers/rp2350_trng.h"
 #include "entropy/xorbit_entropy.h"
+#include "entropy/xorbit_rcp.h"
 #include "ux/ux_interface.h"
 
 #include "hardware/regs/glitch_detector.h"
 #include "hardware/regs/m33.h"
 #include "hardware/regs/otp.h"
+#include "hardware/regs/powman.h"
 #include "hardware/regs/resets.h"
 #include "hardware/resets.h"
 #include "hardware/structs/glitch_detector.h"
 #include "hardware/structs/m33.h"
 #include "hardware/structs/mpu.h"
 #include "hardware/structs/otp.h"
+#include "hardware/structs/powman.h"
 #include "hardware/structs/scb.h"
 #include "hardware/sync.h"
 #include "pico/runtime_init.h"
 #include "pico/time.h"
 #include <string.h>
+
+#if (XORBIT_GLITCH_DETECTOR_SENS < 1U) || (XORBIT_GLITCH_DETECTOR_SENS > 3U)
+#error "XORBIT_GLITCH_DETECTOR_SENS must be 1, 2, or 3"
+#endif
 
 #define XORBIT_SRAM_BASE        0x20000000U
 #define XORBIT_SRAM_LIMIT_MASK  0x20081FE0U
@@ -50,15 +57,79 @@
 #define XORBIT_NEWLIB_STATIC_CANARY       ((uintptr_t)0xFF0A0000U)
 
 uintptr_t __stack_chk_guard = XORBIT_STACK_CANARY_INIT_SENTINEL;
-static bool g_stack_canary_seeded = false;
+static bool     g_stack_canary_seeded     = false;
+static bool     g_boot_glitch_detected    = false;
+static uint32_t g_boot_glitch_trig_status = 0U;
 
-static bool stack_canary_is_valid(void) {
+static xorbit_rbool_t stack_canary_is_valid(void) {
     uintptr_t g = *(const volatile uintptr_t *)&__stack_chk_guard;
-    return g_stack_canary_seeded &&
-           (g != 0U) &&
-           ((g & 0xFFU) == 0U) &&
-           (g != XORBIT_STACK_CANARY_INIT_SENTINEL) &&
-           (g != XORBIT_NEWLIB_STATIC_CANARY);
+    bool ok = g_stack_canary_seeded &&
+              (g != 0U) &&
+              ((g & 0xFFU) == 0U) &&
+              (g != XORBIT_STACK_CANARY_INIT_SENTINEL) &&
+              (g != XORBIT_NEWLIB_STATIC_CANARY);
+    return xorbit_rbool_from_bool(ok);
+}
+
+static void configure_rcp(void) {
+    /* Ensure Cortex-M33 CP7 (RP2350 Redundancy Coprocessor) is enabled.
+     * On flash boot, the RP2350 mask ROM enables CP7 and salts Core 0 from
+     * hardware TRNG. Re-salting an already-salted core triggers a hardware
+     * fault, so verify salt status rather than re-salting. */
+    m33_hw->cpacr |= M33_CPACR_CP7_BITS;
+    __dsb();
+    __isb();
+
+    xorbit_rbool_t salted     = rcp_canary_status();
+    xorbit_rbool_t salted_rcp = xorbit_rcp_opaque_u32(salted);
+    if (salted != XORBIT_RBOOL_TRUE) {
+        xorbit_fault_wipe_and_halt();
+    }
+    xorbit_rcp_btrue(salted_rcp);
+}
+
+static void capture_boot_glitch_status(void) {
+    uint32_t chip_reset  = powman_hw->chip_reset;
+    uint32_t trig_status = glitch_detector_hw->trig_status & GLITCH_DETECTOR_TRIG_STATUS_BITS;
+    if (((chip_reset & POWMAN_CHIP_RESET_HAD_GLITCH_DETECT_BITS) != 0U) ||
+        (trig_status != 0U)) {
+        g_boot_glitch_detected     = true;
+        g_boot_glitch_trig_status |= trig_status;
+    }
+    if (trig_status != 0U) {
+        /* Clear latched write-1-clear detector trigger bits after capturing */
+        glitch_detector_hw->trig_status = trig_status;
+    }
+}
+
+bool security_glitch_detected_on_boot(uint32_t *trig_status_out) {
+    if (trig_status_out != NULL) {
+        *trig_status_out = g_boot_glitch_trig_status;
+    }
+    return g_boot_glitch_detected;
+}
+
+uint32_t security_glitch_sensitivity_word(uint32_t level) {
+    uint32_t d   = level & 0x3U;
+    uint32_t inv = (~d) & 0x3U;
+    return (GLITCH_DETECTOR_SENSITIVITY_DEFAULT_VALUE_NO << GLITCH_DETECTOR_SENSITIVITY_DEFAULT_LSB) |
+           (inv << GLITCH_DETECTOR_SENSITIVITY_DET3_INV_LSB) |
+           (inv << GLITCH_DETECTOR_SENSITIVITY_DET2_INV_LSB) |
+           (inv << GLITCH_DETECTOR_SENSITIVITY_DET1_INV_LSB) |
+           (inv << GLITCH_DETECTOR_SENSITIVITY_DET0_INV_LSB) |
+           (d   << GLITCH_DETECTOR_SENSITIVITY_DET3_LSB)     |
+           (d   << GLITCH_DETECTOR_SENSITIVITY_DET2_LSB)     |
+           (d   << GLITCH_DETECTOR_SENSITIVITY_DET1_LSB)     |
+           (d   << GLITCH_DETECTOR_SENSITIVITY_DET0_LSB);
+}
+
+void security_arm_glitch_detector_unlocked(uint32_t level) {
+    uint32_t sens_word = security_glitch_sensitivity_word(level);
+    glitch_detector_hw->disarm      = GLITCH_DETECTOR_DISARM_VALUE_NO;
+    glitch_detector_hw->sensitivity = sens_word;
+    glitch_detector_hw->arm         = GLITCH_DETECTOR_ARM_VALUE_YES;
+    __dsb();
+    __isb();
 }
 
 /* Linker symbols defined by linker/xorbit_memmap.ld */
@@ -170,9 +241,36 @@ static void configure_mpu_wx(void) {
 }
 
 static void arm_and_lock_glitch_detector(void) {
-    /* Arm RP2350 Glitch Detector and lock control registers against disarming */
-    glitch_detector_hw->arm  = GLITCH_DETECTOR_ARM_VALUE_YES;
-    glitch_detector_hw->lock = GLITCH_DETECTOR_LOCK_BITS;
+    /* Configure RP2350 Glitch Detector sensitivity (DEFAULT=NO override with
+     * matched DET0..3 + DET0_INV..3_INV at XORBIT_GLITCH_DETECTOR_SENS), arm
+     * all 4 detectors, and lock the peripheral against disarming or downgrade
+     * (RP2350 Datasheet §10.9.3). */
+    uint32_t expected_sens = security_glitch_sensitivity_word(XORBIT_GLITCH_DETECTOR_SENS);
+    glitch_detector_hw->disarm      = GLITCH_DETECTOR_DISARM_VALUE_NO;
+    glitch_detector_hw->sensitivity = expected_sens;
+    glitch_detector_hw->arm         = GLITCH_DETECTOR_ARM_VALUE_YES;
+    glitch_detector_hw->lock        = GLITCH_DETECTOR_LOCK_BITS;
+    __dsb();
+    __isb();
+
+    /* RCP-verify sensitivity, arm, and lock register readback */
+    uint32_t expected_sens_rcp = xorbit_rcp_opaque_u32(expected_sens);
+    uint32_t rb_sens           = glitch_detector_hw->sensitivity;
+    uint32_t rb_sens_rcp       = xorbit_rcp_opaque_u32(rb_sens);
+    uint32_t rb_arm            = glitch_detector_hw->arm & GLITCH_DETECTOR_ARM_BITS;
+    uint32_t rb_arm_rcp        = xorbit_rcp_opaque_u32(rb_arm);
+    uint32_t rb_lock           = glitch_detector_hw->lock & GLITCH_DETECTOR_LOCK_BITS;
+    xorbit_rbool_t lock_ok     = xorbit_rbool_from_bool(rb_lock != 0U);
+    xorbit_rbool_t lock_ok_rcp = xorbit_rcp_opaque_u32(lock_ok);
+
+    if (rb_sens != expected_sens ||
+        rb_arm != GLITCH_DETECTOR_ARM_VALUE_YES ||
+        lock_ok != XORBIT_RBOOL_TRUE) {
+        xorbit_fault_wipe_and_halt();
+    }
+    xorbit_rcp_iequal(rb_sens_rcp, expected_sens_rcp);
+    xorbit_rcp_iequal(rb_arm_rcp, GLITCH_DETECTOR_ARM_VALUE_YES);
+    xorbit_rcp_btrue(lock_ok_rcp);
 }
 
 static void lock_debug_overrides_release(void) {
@@ -191,6 +289,7 @@ static void xorbit_early_security_init(void) {
     wipe_unused_stack_on_boot();
     configure_fault_handlers();
     configure_mpu_wx();
+    configure_rcp();
 }
 PICO_RUNTIME_INIT_FUNC(xorbit_early_security_init, PICO_RUNTIME_INIT_EARLIEST);
 
@@ -235,36 +334,49 @@ xorbit_seed_stack_canary(void) {
 }
 
 void security_init_release(void) {
-    /* 0. Fail closed if per-boot TRNG stack canary seeding was skipped/corrupted */
-    if (!stack_canary_is_valid()) {
+    /* 0. Fail closed if per-boot TRNG stack canary or CP7 RCP is uninitialized */
+    configure_rcp();
+    xorbit_rbool_t canary_ok     = stack_canary_is_valid();
+    xorbit_rbool_t canary_ok_rcp = xorbit_rcp_opaque_u32(canary_ok);
+    if (canary_ok != XORBIT_RBOOL_TRUE) {
         xorbit_fault_wipe_and_halt();
     }
+    xorbit_rcp_btrue(canary_ok_rcp);
 
-    /* 1. Hold USB and JTAG controllers permanently in hardware reset */
+    /* 1. Inspect POWMAN->CHIP_RESET.HAD_GLITCH_DETECT & GLITCH_DETECTOR->TRIG_STATUS
+     *    before configuring/locking the Glitch Detector so boot UI can alert user. */
+    capture_boot_glitch_status();
+
+    /* 2. Hold USB and JTAG controllers permanently in hardware reset */
     reset_block(RESETS_RESET_USBCTRL_BITS | RESETS_RESET_JTAG_BITS);
 
-    /* 2. Clear and lock OTP_DEBUGEN + disable warm-reset scratch boot vectors */
+    /* 3. Clear and lock OTP_DEBUGEN + disable warm-reset scratch boot vectors */
     lock_debug_overrides_release();
 
-    /* 3. Re-assert fault handlers, MSPLIM, and MPU SRAM W^X + Stack Guard */
+    /* 4. Re-assert fault handlers, MSPLIM, and MPU SRAM W^X + Stack Guard */
     configure_fault_handlers();
     configure_mpu_wx();
 
-    /* 4. Arm and lock RP2350 hardware Glitch Detector */
+    /* 5. Configure sensitivity, arm, and lock RP2350 hardware Glitch Detector */
     arm_and_lock_glitch_detector();
 
-    /* 5. Cleanly reset SHA-256 peripheral and register Dual HW+SW backend */
+    /* 6. Cleanly reset SHA-256 peripheral and register Dual HW+SW backend */
     rp2350_sha256_hw_wipe();
     xorbit_sha256_set_hw_backend(rp2350_sha256_hw_oneshot);
 }
 
 void security_init_bench(void) {
-    /* Enforce identical TRNG stack canary check, fault handlers, MSPLIM,
-     * MPU SRAM W^X + Stack Guard, and Dual HW+SW SHA-256 backend on bench
-     * builds while leaving USB CDC & SWD open. */
-    if (!stack_canary_is_valid()) {
+    /* Enforce identical CP7 RCP check, TRNG stack canary check, fault handlers,
+     * MSPLIM, MPU SRAM W^X + Stack Guard, and Dual HW+SW SHA-256 backend on
+     * bench builds while leaving USB CDC, SWD, and GLITCH_DETECTOR_LOCK open. */
+    configure_rcp();
+    xorbit_rbool_t canary_ok     = stack_canary_is_valid();
+    xorbit_rbool_t canary_ok_rcp = xorbit_rcp_opaque_u32(canary_ok);
+    if (canary_ok != XORBIT_RBOOL_TRUE) {
         xorbit_fault_wipe_and_halt();
     }
+    xorbit_rcp_btrue(canary_ok_rcp);
+    capture_boot_glitch_status();
     configure_fault_handlers();
     configure_mpu_wx();
     rp2350_sha256_hw_wipe();
@@ -294,6 +406,14 @@ void security_read_status(xorbit_security_status_t *out) {
     out->otp_key_valid    = otp_hw->key_valid;
     out->otp_debugen      = otp_hw->debugen;
     out->otp_debugen_lock = otp_hw->debugen_lock;
+    out->glitch_sensitivity = glitch_detector_hw->sensitivity;
+    out->glitch_arm         = glitch_detector_hw->arm & GLITCH_DETECTOR_ARM_BITS;
+    out->glitch_lock        = glitch_detector_hw->lock & GLITCH_DETECTOR_LOCK_BITS;
+    out->glitch_trig_status = g_boot_glitch_trig_status |
+                              (glitch_detector_hw->trig_status & GLITCH_DETECTOR_TRIG_STATUS_BITS);
+    out->powman_chip_reset  = powman_hw->chip_reset;
+    out->otp_glitch_sens    = (uint8_t)((out->otp_critical & OTP_CRITICAL_GLITCH_DETECTOR_SENS_BITS) >>
+                                        OTP_CRITICAL_GLITCH_DETECTOR_SENS_LSB);
 
     /* Verify active VTOR entries 2..7 (NMI, HardFault, MemManage, BusFault,
      * UsageFault, SecureFault) all resolve to xorbit_fault_wipe_and_halt. */
@@ -332,7 +452,17 @@ void security_read_status(xorbit_security_status_t *out) {
                              ((r1_b & M33_MPU_RBAR_XN_BITS) != 0U) &&
                              (((r1_b & M33_MPU_RBAR_AP_BITS) >> M33_MPU_RBAR_AP_LSB) == 2U) &&
                              ((r1_l & M33_MPU_RLAR_EN_BITS) != 0U);
-    out->stack_canary_armed = stack_canary_is_valid();
+    out->stack_canary_armed = (stack_canary_is_valid() == XORBIT_RBOOL_TRUE);
+    out->rcp_armed          = ((m33_hw->cpacr & M33_CPACR_CP7_BITS) == M33_CPACR_CP7_BITS) &&
+                              (rcp_canary_status() == XORBIT_RBOOL_TRUE);
+    out->glitch_detector_armed  = (out->glitch_arm != GLITCH_DETECTOR_ARM_VALUE_NO) ||
+                                  (((out->otp_critical & OTP_CRITICAL_GLITCH_DETECTOR_ENABLE_BITS) != 0U) &&
+                                   ((glitch_detector_hw->disarm & GLITCH_DETECTOR_DISARM_BITS) !=
+                                    GLITCH_DETECTOR_DISARM_VALUE_YES));
+    out->glitch_detector_locked = (out->glitch_lock != 0U);
+    out->had_glitch_detect      = g_boot_glitch_detected ||
+                                  ((out->powman_chip_reset & POWMAN_CHIP_RESET_HAD_GLITCH_DETECT_BITS) != 0U) ||
+                                  (out->glitch_trig_status != 0U);
 
     out->debugger_halting_enabled  = ((m33_hw->dhcsr & M33_DHCSR_C_DEBUGEN_BITS) != 0U);
     out->otp_secure_boot           = ((out->otp_critical & OTP_CRITICAL_SECURE_BOOT_ENABLE_BITS) != 0U);

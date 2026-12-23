@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "entropy/xorbit_entropy.h"
+#include "entropy/xorbit_rcp.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -139,6 +140,7 @@ static void test_all_four_modes_exact_math(void) {
     memset(&plog, 0, sizeof(plog));
     CHECK(xorbit_derive_dice_only(dice, sizeof(dice), got, record_progress, &plog) == XORBIT_OK,
           "derive_dice_only succeeds");
+    CHECK(xorbit_host_rcp_count == XORBIT_RCP_CNT_DICE_DONE, "derive_dice_only RCP exit count");
     CHECK(memcmp(got, exp_dice, sizeof(got)) == 0, "derive_dice_only exact match");
     CHECK(plog.count == 6U, "dice_only reports 3 steps (running+ok)");
 
@@ -148,6 +150,7 @@ static void test_all_four_modes_exact_math(void) {
     memset(&plog, 0, sizeof(plog));
     CHECK(xorbit_derive_2src(dice, sizeof(dice), mock_trng_read, got, record_progress, &plog) == XORBIT_OK,
           "derive_2src succeeds");
+    CHECK(xorbit_host_rcp_count == XORBIT_RCP_CNT_2SRC_DONE, "derive_2src RCP exit count");
     CHECK(memcmp(got, exp_2src, sizeof(got)) == 0, "derive_2src exact match");
     CHECK(g_trng_calls == 1, "derive_2src called TRNG once");
     CHECK(plog.count == 8U, "2src reports 4 steps (running+ok)");
@@ -161,6 +164,7 @@ static void test_all_four_modes_exact_math(void) {
     CHECK(xorbit_derive_3src(dice, sizeof(dice), mock_trng_read, mock_rng90_read,
                              got, record_progress, &plog) == XORBIT_OK,
           "derive_3src succeeds");
+    CHECK(xorbit_host_rcp_count == XORBIT_RCP_CNT_3SRC_DONE, "derive_3src RCP exit count");
     CHECK(memcmp(got, exp_3src, sizeof(got)) == 0, "derive_3src exact match");
     CHECK(g_trng_calls == 1 && g_rng90_calls == 1, "derive_3src called both HW RNGs once");
     CHECK(plog.count == 10U, "3src reports 5 steps (running+ok)");
@@ -175,6 +179,7 @@ static void test_all_four_modes_exact_math(void) {
     CHECK(xorbit_derive_rng_only(XORBIT_RNG_ONLY_CONSENT_TOKEN, mock_trng_read,
                                  got, record_progress, &plog) == XORBIT_OK,
           "derive_rng_only with consent token succeeds");
+    CHECK(xorbit_host_rcp_count == XORBIT_RCP_CNT_RNG_DONE, "derive_rng_only RCP exit count");
     CHECK(memcmp(got, exp_rng, sizeof(got)) == 0, "derive_rng_only exact match");
     CHECK(g_trng_calls == 1, "derive_rng_only called TRNG once");
     CHECK(plog.count == 6U, "rng_only reports 3 steps (running+ok)");

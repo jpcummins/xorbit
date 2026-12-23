@@ -13,6 +13,14 @@
 extern "C" {
 #endif
 
+/* Default production RP2350 Glitch Detector sensitivity level (1..3).
+ * Level 2 (0b10) provides strong voltage/clock glitch detection at 150 MHz
+ * while preserving margin against benign USB 5V supply transients; override
+ * via -DXORBIT_GLITCH_DETECTOR_SENS=<1|2|3> after bench verification. */
+#ifndef XORBIT_GLITCH_DETECTOR_SENS
+#define XORBIT_GLITCH_DETECTOR_SENS 2U
+#endif
+
 /* Snapshot of runtime fault-hardening and OTP/debug lockdown registers used
  * by pico-bench selftest and post-provisioning hardware verification. */
 typedef struct {
@@ -29,10 +37,20 @@ typedef struct {
     uint32_t  otp_key_valid;
     uint32_t  otp_debugen;
     uint32_t  otp_debugen_lock;
+    uint32_t  glitch_sensitivity;
+    uint32_t  glitch_arm;
+    uint32_t  glitch_lock;
+    uint32_t  glitch_trig_status;
+    uint32_t  powman_chip_reset;
+    uint8_t   otp_glitch_sens;
     bool      fault_vectors_armed;
     bool      mpu_wx_armed;
     bool      stack_guard_armed;
     bool      stack_canary_armed;
+    bool      rcp_armed;
+    bool      glitch_detector_armed;
+    bool      glitch_detector_locked;
+    bool      had_glitch_detect;
     bool      debugger_halting_enabled;
     bool      otp_secure_boot;
     bool      otp_debug_disabled;
@@ -41,18 +59,34 @@ typedef struct {
 } xorbit_security_status_t;
 
 /* Initializes RP2350 release hardening:
+ *   - Verifies per-boot TRNG stack canary and CP7 RCP enablement/salt status
+ *   - Captures POWMAN_CHIP_RESET.HAD_GLITCH_DETECT & GLITCH_DETECTOR_TRIG_STATUS
  *   - Holds USB and JTAG controllers in hardware reset (5V power-only USB)
  *   - Clears and locks OTP_DEBUGEN and disables scratch boot vectors
  *   - Verifies Cortex-M33 MPU (SRAM W^X + 32-byte Stack Guard) & fault enables
- *   - Arms and locks RP2350 Glitch Detector
+ *   - Configures Glitch Detector sensitivity (XORBIT_GLITCH_DETECTOR_SENS),
+ *     arms all 4 detectors, and locks GLITCH_DETECTOR_LOCK
  *   - Resets SHA-256 peripheral and registers Dual HW+SW SHA-256 backend */
 void security_init_release(void);
 
-/* Configures MPU W^X + Stack Guard, fault enables, and Dual HW+SW SHA-256
- * backend for bench builds (leaves USB CDC and SWD unlocked for dev testing). */
+/* Configures RCP, MPU W^X + Stack Guard, fault enables, boot glitch status
+ * capture, and Dual HW+SW SHA-256 backend for bench builds (leaves USB CDC,
+ * SWD, and GLITCH_DETECTOR_LOCK unlocked for dev testing & sensitivity sweeps). */
 void security_init_bench(void);
 
-/* Populates runtime fault-handler, MPU, and OTP debug-lockdown status. */
+/* Returns true if POWMAN_CHIP_RESET.HAD_GLITCH_DETECT or any
+ * GLITCH_DETECTOR_TRIG_STATUS bit was latched at boot. */
+bool security_glitch_detected_on_boot(uint32_t *trig_status_out);
+
+/* Encodes GLITCH_DETECTOR_SENSITIVITY register word (DEFAULT=NO + matched
+ * DET0..3 and DET0_INV..3_INV) for sensitivity level 0..3. */
+uint32_t security_glitch_sensitivity_word(uint32_t level);
+
+/* Configures and arms all 4 RP2350 glitch detectors at `level` (0..3) without
+ * locking GLITCH_DETECTOR_LOCK (used by pico-bench stability benchmarking). */
+void security_arm_glitch_detector_unlocked(uint32_t level);
+
+/* Populates runtime fault-handler, MPU, RCP, glitch-detector, and OTP status. */
 void security_read_status(xorbit_security_status_t *out);
 
 /* Wipes ST7789 GRAM, resets RP2350 SHA-256/TRNG/I2C0 peripherals, optionally

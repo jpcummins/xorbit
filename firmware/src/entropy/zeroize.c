@@ -3,6 +3,11 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "xorbit_entropy.h"
+#include "xorbit_rcp.h"
+
+#if !XORBIT_HAS_RCP
+uint8_t xorbit_host_rcp_count = 0U;
+#endif
 
 void xorbit_zeroize(void *ptr, size_t len) {
     if (ptr == NULL || len == 0U) {
@@ -17,13 +22,31 @@ void xorbit_zeroize(void *ptr, size_t len) {
 #endif
 }
 
-bool xorbit_ct_equal(const uint8_t *a, const uint8_t *b, size_t len) {
+xorbit_rbool_t xorbit_ct_equal_rbool(const uint8_t *a, const uint8_t *b, size_t len) {
     if (a == NULL || b == NULL) {
-        return false;
+        return XORBIT_RBOOL_FALSE;
     }
-    volatile uint8_t diff = 0U;
+    volatile uint32_t diff = 0U;
+    volatile size_t checked = 0U;
     for (size_t i = 0U; i < len; i++) {
-        diff |= (uint8_t)(a[i] ^ b[i]);
+        diff |= (uint32_t)(a[i] ^ b[i]);
+        checked++;
     }
-    return (diff == 0U);
+    uint32_t final_diff_raw = diff;
+    uint32_t final_diff_rcp = xorbit_rcp_opaque_u32(final_diff_raw);
+    uint32_t checked_raw    = (uint32_t)checked;
+    uint32_t checked_rcp    = xorbit_rcp_opaque_u32(checked_raw);
+    uint32_t expected_len   = (uint32_t)len;
+    uint32_t expected_rcp   = xorbit_rcp_opaque_u32(expected_len);
+
+    if (final_diff_raw == 0U && checked_raw == expected_len) {
+        xorbit_rcp_iequal(final_diff_rcp, 0U);
+        xorbit_rcp_iequal(checked_rcp, expected_rcp);
+        return XORBIT_RBOOL_TRUE;
+    }
+    return XORBIT_RBOOL_FALSE;
+}
+
+bool xorbit_ct_equal(const uint8_t *a, const uint8_t *b, size_t len) {
+    return (xorbit_ct_equal_rbool(a, b, len) == XORBIT_RBOOL_TRUE);
 }

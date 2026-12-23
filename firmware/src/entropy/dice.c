@@ -7,6 +7,7 @@
  * and ../xorbit. Enforces >= 100 rolls with no upper cap.
  */
 #include "xorbit_entropy.h"
+#include "xorbit_rcp.h"
 
 void xorbit_dice_init(xorbit_dice_ctx_t *ctx) {
     if (ctx == NULL) {
@@ -60,6 +61,11 @@ xorbit_err_t xorbit_dice_final(xorbit_dice_ctx_t *ctx, uint8_t digest_out[XORBIT
     if (ctx == NULL || digest_out == NULL) {
         return XORBIT_ERR_INVALID_ARG;
     }
+    xorbit_rbool_t valid_ok     = xorbit_rbool_from_bool(!ctx->invalid_seen);
+    xorbit_rbool_t valid_ok_rcp = xorbit_rcp_opaque_u32(valid_ok);
+    xorbit_rbool_t count_ok     = xorbit_rbool_from_bool(ctx->roll_count >= XORBIT_MIN_DICE_ROLLS);
+    xorbit_rbool_t count_ok_rcp = xorbit_rcp_opaque_u32(count_ok);
+
     if (ctx->invalid_seen) {
         xorbit_zeroize(ctx, sizeof(*ctx));
         xorbit_zeroize(digest_out, XORBIT_SHA256_DIGEST_SIZE);
@@ -70,6 +76,7 @@ xorbit_err_t xorbit_dice_final(xorbit_dice_ctx_t *ctx, uint8_t digest_out[XORBIT
         xorbit_zeroize(digest_out, XORBIT_SHA256_DIGEST_SIZE);
         return XORBIT_ERR_DICE_TOO_FEW;
     }
+    xorbit_rcp_b2and(valid_ok_rcp, count_ok_rcp);
     xorbit_sha256_sw_final(&ctx->sha, digest_out);
     xorbit_zeroize(ctx, sizeof(*ctx));
     return XORBIT_OK;
@@ -80,13 +87,20 @@ xorbit_err_t xorbit_dice_hash_buffer(const uint8_t *ascii_rolls, size_t len,
     if (ascii_rolls == NULL || digest_out == NULL) {
         return XORBIT_ERR_INVALID_ARG;
     }
+    xorbit_rbool_t count_ok     = xorbit_rbool_from_bool(len >= XORBIT_MIN_DICE_ROLLS);
+    xorbit_rbool_t count_ok_rcp = xorbit_rcp_opaque_u32(count_ok);
     if (len < XORBIT_MIN_DICE_ROLLS) {
         return XORBIT_ERR_DICE_TOO_FEW;
     }
+    xorbit_rcp_btrue(count_ok_rcp);
+
+    volatile size_t checked = 0U;
     for (size_t i = 0U; i < len; i++) {
         if (ascii_rolls[i] < (uint8_t)'1' || ascii_rolls[i] > (uint8_t)'6') {
             return XORBIT_ERR_DICE_CHAR;
         }
+        checked++;
     }
+    xorbit_rcp_iequal(xorbit_rcp_opaque_u32((uint32_t)checked), (uint32_t)len);
     return xorbit_sha256_verified(ascii_rolls, len, digest_out);
 }

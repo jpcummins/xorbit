@@ -11,6 +11,7 @@
 #include "drivers/display.h"
 #include "drivers/input.h"
 #include "drivers/rp2350_trng.h"
+#include "entropy/xorbit_rcp.h"
 
 #include "pico/time.h"
 #include <stdio.h>
@@ -156,6 +157,21 @@ void ux_show_boot_splash(void) {
         if (ev == INPUT_A_DOWN || ev == INPUT_B_DOWN || ev == INPUT_PRESS ||
             ev == INPUT_LEFT || ev == INPUT_RIGHT || ev == INPUT_UP || ev == INPUT_DOWN) {
             break;
+        }
+        sleep_ms(5U);
+    }
+}
+
+bool ux_confirm_glitch_warning(uint32_t trig_status) {
+    ux_view_glitch_warning(trig_status);
+
+    for (;;) {
+        input_event_t ev = input_poll();
+        if (ev == INPUT_B_DOWN) {
+            return false;
+        }
+        if (ev == INPUT_A_DOWN) {
+            return true;
         }
         sleep_ms(5U);
     }
@@ -338,8 +354,12 @@ xorbit_err_t ux_collect_dice(xorbit_mode_t mode,
                 hold_btn = UX_HOLD_NONE;
 
                 if (triggered == UX_HOLD_A) {
+                    xorbit_rbool_t min_ok     = xorbit_rbool_from_bool(count >= XORBIT_MIN_DICE_ROLLS);
+                    xorbit_rbool_t min_ok_rcp = xorbit_rcp_opaque_u32(min_ok);
                     if (count >= XORBIT_MIN_DICE_ROLLS) {
+                        xorbit_rcp_btrue(min_ok_rcp);
                         if (confirm_dice_finish(mode_info, count)) {
+                            xorbit_rcp_btrue(xorbit_rbool_from_bool(count >= XORBIT_MIN_DICE_ROLLS));
                             *roll_count_out = count;
                             return XORBIT_OK;
                         }

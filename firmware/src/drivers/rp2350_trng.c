@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "rp2350_trng.h"
+#include "entropy/xorbit_rcp.h"
 
 #include "hardware/regs/resets.h"
 #include "hardware/regs/trng.h"
@@ -36,12 +37,19 @@
     TRNG_RNG_ICR_CRNGT_ERR_BITS | \
     TRNG_RNG_ICR_EHR_VALID_BITS )
 
-static bool trng_debug_ok(void) {
+static xorbit_rbool_t trng_debug_ok(void) {
     /* Verify all three health-test bypass bits (AUTO_CORRELATE_BYPASS,
      * TRNG_CRNGT_BYPASS, VNC_BYPASS) and RNG_DEBUG_EN remain strictly 0. */
-    uint32_t dbg_ctrl = trng_hw->trng_debug_control & TRNG_TRNG_DEBUG_CONTROL_BITS;
-    uint32_t dbg_en   = trng_hw->rng_debug_en_input & TRNG_RNG_DEBUG_EN_INPUT_RNG_DEBUG_EN_BITS;
-    return (dbg_ctrl == 0U) && (dbg_en == 0U);
+    uint32_t dbg_ctrl     = trng_hw->trng_debug_control & TRNG_TRNG_DEBUG_CONTROL_BITS;
+    uint32_t dbg_ctrl_rcp = xorbit_rcp_opaque_u32(dbg_ctrl);
+    uint32_t dbg_en       = trng_hw->rng_debug_en_input & TRNG_RNG_DEBUG_EN_INPUT_RNG_DEBUG_EN_BITS;
+    uint32_t dbg_en_rcp   = xorbit_rcp_opaque_u32(dbg_en);
+    if (dbg_ctrl == 0U && dbg_en == 0U) {
+        xorbit_rcp_iequal(dbg_ctrl_rcp, 0U);
+        xorbit_rcp_iequal(dbg_en_rcp, 0U);
+        return XORBIT_RBOOL_TRUE;
+    }
+    return XORBIT_RBOOL_FALSE;
 }
 
 static void trng_stop(void) {
@@ -81,9 +89,16 @@ static xorbit_err_t trng_configure_and_start(uint32_t chain_sel, uint32_t sample
     trng_hw->rst_bits_counter   = TRNG_RST_BITS_COUNTER_RST_BITS_COUNTER_BITS;
     trng_hw->rng_icr            = RP2350_TRNG_ICR_CLEAR_SW;
 
-    if (!trng_debug_ok() || trng_hw->sample_cnt1 != sample_cnt) {
+    xorbit_rbool_t dbg_ok     = trng_debug_ok();
+    xorbit_rbool_t dbg_ok_rcp = xorbit_rcp_opaque_u32(dbg_ok);
+    uint32_t read_cnt         = trng_hw->sample_cnt1;
+    uint32_t read_cnt_rcp     = xorbit_rcp_opaque_u32(read_cnt);
+    uint32_t sample_cnt_rcp   = xorbit_rcp_opaque_u32(sample_cnt);
+    if (dbg_ok != XORBIT_RBOOL_TRUE || read_cnt != sample_cnt) {
         return XORBIT_ERR_TRNG_FAULT;
     }
+    xorbit_rcp_btrue(dbg_ok_rcp);
+    xorbit_rcp_iequal(read_cnt_rcp, sample_cnt_rcp);
 
     trng_hw->rnd_source_enable = TRNG_RND_SOURCE_ENABLE_RND_SRC_EN_BITS;
     return XORBIT_OK;
@@ -107,18 +122,24 @@ static xorbit_err_t trng_restart_attempt(uint32_t *chain_sel, uint32_t retries) 
 
 static xorbit_err_t trng_read_one_block(uint8_t block_out[XORBIT_TRNG_BLOCK_BYTES],
                                         uint32_t *chain_sel) {
-    if (!trng_debug_ok()) {
+    xorbit_rbool_t dbg_ok     = trng_debug_ok();
+    xorbit_rbool_t dbg_ok_rcp = xorbit_rcp_opaque_u32(dbg_ok);
+    if (dbg_ok != XORBIT_RBOOL_TRUE) {
         return XORBIT_ERR_TRNG_FAULT;
     }
+    xorbit_rcp_btrue(dbg_ok_rcp);
 
     absolute_time_t deadline = make_timeout_time_us(RP2350_TRNG_BLOCK_TIMEOUT_US);
     uint32_t retries   = 0U;
     uint32_t vn_events = 0U;
 
     for (;;) {
-        if (!trng_debug_ok()) {
+        dbg_ok     = trng_debug_ok();
+        dbg_ok_rcp = xorbit_rcp_opaque_u32(dbg_ok);
+        if (dbg_ok != XORBIT_RBOOL_TRUE) {
             return XORBIT_ERR_TRNG_FAULT;
         }
+        xorbit_rcp_btrue(dbg_ok_rcp);
 
         uint32_t isr = trng_hw->rng_isr;
 
@@ -161,25 +182,36 @@ static xorbit_err_t trng_read_one_block(uint8_t block_out[XORBIT_TRNG_BLOCK_BYTE
 
         /* 3. Poll TRNG_VALID.EHR_VALID indicating 192 valid bits are ready */
         if ((trng_hw->trng_valid & TRNG_TRNG_VALID_EHR_VALID_BITS) != 0U) {
-            uint32_t post_isr = trng_hw->rng_isr;
-            if ((post_isr & (TRNG_RNG_ISR_AUTOCORR_ERR_BITS | TRNG_RNG_ISR_CRNGT_ERR_BITS)) != 0U) {
+            uint32_t post_isr   = trng_hw->rng_isr;
+            uint32_t health_err = post_isr & (TRNG_RNG_ISR_AUTOCORR_ERR_BITS | TRNG_RNG_ISR_CRNGT_ERR_BITS);
+            uint32_t health_rcp = xorbit_rcp_opaque_u32(health_err);
+            if (health_err != 0U) {
                 continue;
             }
-            if (!trng_debug_ok()) {
+            xorbit_rcp_iequal(health_rcp, 0U);
+
+            dbg_ok     = trng_debug_ok();
+            dbg_ok_rcp = xorbit_rcp_opaque_u32(dbg_ok);
+            if (dbg_ok != XORBIT_RBOOL_TRUE) {
                 return XORBIT_ERR_TRNG_FAULT;
             }
+            xorbit_rcp_btrue(dbg_ok_rcp);
 
             /* Read all 6 EHR_DATA words in ascending order (0..5). Reading
              * ehr_data[5] clears EHR_DATA and TRNG_VALID, starting the next block. */
             uint32_t words[6];
             uint32_t non_zero = 0U;
+            volatile size_t words_read = 0U;
             for (size_t i = 0U; i < 6U; i++) {
                 words[i] = trng_hw->ehr_data[i];
                 non_zero |= words[i];
+                words_read++;
             }
             trng_hw->rng_icr = TRNG_RNG_ICR_EHR_VALID_BITS | TRNG_RNG_ICR_VN_ERR_BITS;
 
             /* Datasheet §12.12.3: failed/unready EHR reads all zeros. */
+            xorbit_rbool_t nz_ok     = xorbit_rbool_from_bool(non_zero != 0U);
+            xorbit_rbool_t nz_ok_rcp = xorbit_rcp_opaque_u32(nz_ok);
             if (non_zero == 0U) {
                 xorbit_zeroize(words, sizeof(words));
                 if (++retries > RP2350_TRNG_MAX_BLOCK_RETRIES) {
@@ -192,6 +224,17 @@ static xorbit_err_t trng_read_one_block(uint8_t block_out[XORBIT_TRNG_BLOCK_BYTE
                 vn_events = 0U;
                 continue;
             }
+            xorbit_rcp_btrue(nz_ok_rcp);
+            xorbit_rcp_iequal(xorbit_rcp_opaque_u32((uint32_t)words_read), 6U);
+
+            /* Re-verify debug/bypass controls remained disabled across the EHR read */
+            dbg_ok     = trng_debug_ok();
+            dbg_ok_rcp = xorbit_rcp_opaque_u32(dbg_ok);
+            if (dbg_ok != XORBIT_RBOOL_TRUE) {
+                xorbit_zeroize(words, sizeof(words));
+                return XORBIT_ERR_TRNG_FAULT;
+            }
+            xorbit_rcp_btrue(dbg_ok_rcp);
 
             for (size_t i = 0U; i < 6U; i++) {
                 uint32_t w = words[i];
@@ -216,23 +259,32 @@ xorbit_err_t rp2350_trng_read_blocks(uint8_t ehr_out[XORBIT_TRNG_RAW_BYTES]) {
         return XORBIT_ERR_INVALID_ARG;
     }
 
+    uint32_t rcp_canary = xorbit_rcp_canary_get(0x60U);
     uint32_t chain_sel = RP2350_TRNG_DEFAULT_CHAIN_LEN;
     xorbit_err_t err = trng_hard_reset_and_start(chain_sel);
+    uint32_t err_rcp = xorbit_rcp_opaque_u32((uint32_t)err);
     if (err != XORBIT_OK) {
         xorbit_zeroize(ehr_out, XORBIT_TRNG_RAW_BYTES);
         trng_stop();
         return err;
     }
+    xorbit_rcp_iequal(err_rcp, (uint32_t)XORBIT_OK);
 
+    volatile size_t blocks_done = 0U;
     for (size_t b = 0U; b < XORBIT_TRNG_BLOCKS; b++) {
         err = trng_read_one_block(&ehr_out[b * XORBIT_TRNG_BLOCK_BYTES], &chain_sel);
+        err_rcp = xorbit_rcp_opaque_u32((uint32_t)err);
         if (err != XORBIT_OK) {
             xorbit_zeroize(ehr_out, XORBIT_TRNG_RAW_BYTES);
             trng_stop();
             return err;
         }
+        xorbit_rcp_iequal(err_rcp, (uint32_t)XORBIT_OK);
+        blocks_done++;
     }
 
+    xorbit_rcp_iequal(xorbit_rcp_opaque_u32((uint32_t)blocks_done), XORBIT_TRNG_BLOCKS);
+    xorbit_rcp_canary_check(0x60U, rcp_canary);
     trng_stop();
     return XORBIT_OK;
 }

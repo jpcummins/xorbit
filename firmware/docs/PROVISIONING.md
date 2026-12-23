@@ -40,7 +40,9 @@ and stackless assembly fault-wipe routine (`src/security/panic_wipe.S`).
    - `Fault Traps : PASS (NMI/HF/MM/BF/UF/SF -> panic_wipe.S, SHCSR=0x000F0000)`
    - `MPU W^X+Grd : PASS (SRAM XN + 32B RO guard @ 0x200813E0, MSPLIM=0x20081400)`
    - `Stack Canary: PASS (RP2350 TRNG-seeded, NUL low byte)`
+   - `CP7 RCP     : PASS (salted & active)`
    - `OTP Lockdown: DEV_UNLOCKED` (expected on an unprovisioned dev Pico 2)
+   - `Glitch Det  : armed=0 locked=0 sens=0x00000000 had_glitch=0 trig=0x0 ...` (unlocked on dev bench until `glitch-bench` or `fault-test glitch` is run)
    - `Dual SHA-256: PASS` and `RP2350 TRNG : PASS` (plus `RNG90` on 3-board units)
 
 ### 1.2 Verify `.secret_bss` startup clearing across a warm SRAM-retaining reset
@@ -63,9 +65,9 @@ On RP2350, SRAM retains its contents across warm resets. Verify that startup
    proving SRAM retained `.uninitialized_data` across the warm reset while
    `crt0.S` + `xorbit_early_security_init()` cleared `.secret_bss` to `0x00`.
 
-### 1.3 Exercise every CPU fault & abort path on hardware
+### 1.3 Exercise every CPU fault, RCP, & glitch-reset path on hardware
 
-`pico-bench` exposes nine hardware fault triggers that seed non-zero sentinels
+`pico-bench` exposes hardware fault triggers that seed non-zero sentinels
 into `.secret_bss`, the Core 0 stack (`SCRATCH_Y`), and the RP2350 hardware
 SHA-256 `WDATA` register before firing the real hardware exception or trap:
 
@@ -80,6 +82,8 @@ SHA-256 `WDATA` register before firing the real hardware exception or trap:
 | `fault-test busfault` | Pended BusFault (`SHCSR.BUSFAULTPENDED` -> `BusFault`) |
 | `fault-test panic` | SDK `panic()` -> `__wrap_panic` -> `panic_wipe.S` |
 | `fault-test stack-canary` | `-fstack-protector-strong` canary mismatch -> `__stack_chk_fail` -> `panic_wipe.S` |
+| `fault-test rcp` | RP2350 CP7 Redundancy Coprocessor mismatch (`rcp_btrue(RCP_MASK_FALSE)` -> `panic_wipe.S`) |
+| `fault-test glitch` | Simulated Glitch Detector hit (`GLITCH_DETECTOR->TRIG_FORCE = 1` -> immediate swcore reset & `POWMAN->CHIP_RESET.HAD_GLITCH_DETECT = 1`) |
 
 #### Option A — USB-only functional verification (no SWD probe required)
 
@@ -95,7 +99,16 @@ fault-test stack-overflow reboot
 fault-test busfault reboot
 fault-test panic reboot
 fault-test stack-canary reboot
+fault-test rcp reboot
+fault-test glitch
 ```
+
+For `fault-test glitch`, the hardware Glitch Detector immediately resets the
+switched core domain (no `reboot` watchdog needed). After USB reconnects, run
+`selftest` and confirm `Glitch Det` reports `had_glitch=1`. (On release
+firmware, any boot with `HAD_GLITCH_DETECT=1` or non-zero `TRIG_STATUS`
+displays the high-contrast `GLITCH DETECTED` tamper alert requiring explicit
+acknowledgement or immediate wipe & halt.)
 
 For every mode, verify:
 1. The command never prints `FAIL: fault-test '...' did not trap!`.
@@ -135,6 +148,33 @@ x/1024wx 0x20081000
 Every word in `.secret_bss`, `SCRATCH_X`, and `SCRATCH_Y`, as well as `r0..r12`
 and `lr`, must read `0x00000000`, and `(RESETS_RESET & 0x02020010)` must equal
 `0x02020010`.
+
+### 1.4 Benchmark Glitch Detector stability across sensitivity levels 1..3
+
+Before provisioning `OTP_DATA_CRIT1.GLITCH_DETECTOR_SENS` on a production Pico 2
+unit, benchmark detector stability at 150 MHz across sensitivity levels 1..3
+using `pico-bench` on the target hardware stack (including LCD backlight PWM
+steps, TRNG, Dual SHA-256, and representative USB 5V power supplies/cables):
+
+```text
+glitch-bench 1 10000
+glitch-bench 2 10000
+glitch-bench 3 10000
+```
+
+Each run arms all four RP2350 glitch detectors at the requested level
+(`GLITCH_DETECTOR_SENSITIVITY.DEFAULT = 0xDE` with matched `DET0..3` /
+`DET0_INV..3_INV`) and executes continuous TRNG + Dual SHA-256 + 10%↔100%
+backlight PWM load transitions for 10 seconds:
+
+- **Level 2 (`0xDE0055AA`, OTP `CRIT1` = `0x000057`)** is the production
+  default (`XORBIT_GLITCH_DETECTOR_SENS=2`). Confirm `PASS glitch-bench: level=2 ... TRIG=0x0`
+  with zero false resets across repeated power-on and load cycles.
+- **Level 3 (`0xDE0000FF`, OTP `CRIT1` = `0x000077`)** is the tightest hardware
+  threshold and may be selected for production units that pass `glitch-bench 3`
+  cleanly across all intended 5V USB power sources (build release firmware with
+  `-DXORBIT_GLITCH_DETECTOR_SENS=3` to match OTP).
+- Never provision level 0 (`0x000017`) in production.
 
 ---
 
@@ -182,10 +222,13 @@ picotool otp load otp_bootkey.json
 #    DISABLE_OTP_BOOT (bit 13) | SINGLE_FLASH_BINARY (bit 7) = 0x0029A080
 picotool otp set -c 3 OTP_DATA_BOOT_FLAGS0 0x0029a080
 
-# 4. Enable Secure Boot and the ROM-armed Glitch Detector across all 8 redundant
-#    RBIT-8 CRIT1 rows FIRST (without DEBUG_DISABLE yet) to confirm signed boot:
-#    GLITCH_DETECTOR_ENABLE (bit 4) | SECURE_BOOT_ENABLE (bit 0) = 0x000011
-picotool otp set -c 8 OTP_DATA_CRIT1 0x000011
+# 4. Enable Secure Boot and the ROM-armed Glitch Detector at sensitivity level 2
+#    across all 8 redundant RBIT-8 CRIT1 rows FIRST (without DEBUG_DISABLE yet)
+#    to confirm signed boot and zero false glitch resets on power-up:
+#    GLITCH_DETECTOR_SENS=2 (bits [6:5] = 0x40) | GLITCH_DETECTOR_ENABLE (bit 4) |
+#    SECURE_BOOT_ENABLE (bit 0) = 0x000051
+#    (Use 0x000071 instead for level 3 if unit passed glitch-bench 3 cleanly.)
+picotool otp set -c 8 OTP_DATA_CRIT1 0x000051
 ```
 
 Power-cycle the unit and confirm it boots cleanly into the xorbit mode selection
@@ -198,9 +241,12 @@ Once signed boot is confirmed working, re-enter `BOOTSEL` mode and blow both
 redundant `CRIT1` rows, then lock OTP Page 1 (`CRIT1` / `BOOT_FLAGS0`) read-only:
 
 ```sh
-# CRIT1 = GLITCH_DETECTOR_ENABLE (0x10) | DEBUG_DISABLE (0x04) |
-#         SECURE_DEBUG_DISABLE (0x02)   | SECURE_BOOT_ENABLE (0x01) = 0x000017
-picotool otp set -c 8 OTP_DATA_CRIT1 0x000017
+# CRIT1 (level 2 default):
+#   GLITCH_DETECTOR_SENS=2 (0x40) | GLITCH_DETECTOR_ENABLE (0x10) |
+#   DEBUG_DISABLE (0x04)          | SECURE_DEBUG_DISABLE (0x02)   |
+#   SECURE_BOOT_ENABLE (0x01)     = 0x000057
+# (Use 0x000077 instead for level 3 if unit passed glitch-bench 3 cleanly.)
+picotool otp set -c 8 OTP_DATA_CRIT1 0x000057
 
 # Lock OTP Page 1 (rows 0x40..0x7f) read-only for bootloader, NS, and Secure
 # (LOCK_BL=0x1, LOCK_NS=0x1, LOCK_S=0x1 with 3-way majority copies = 0x151515)
@@ -208,9 +254,15 @@ picotool otp set --raw OTP_DATA_PAGE1_LOCK1 0x151515
 ```
 
 In addition to the hardware OTP fuses, `security_init_release()` in
-`src/security/harden.c` clears `OTP_DEBUGEN` to `0`, locks `OTP_DEBUGEN_LOCK`
-(`0x10F`) so software cannot re-enable debug ports, locks `GLITCH_DETECTOR_LOCK`,
-sets `OTP_BOOTDIS`, and holds both `USBCTRL` and `JTAG` in hardware reset.
+`src/security/harden.c` verifies CP7 RCP enablement/salt status, inspects
+`POWMAN->CHIP_RESET.HAD_GLITCH_DETECT` and `GLITCH_DETECTOR->TRIG_STATUS`
+(triggering a boot-time tamper warning requiring explicit user acknowledgement
+if a glitch reset occurred), clears `OTP_DEBUGEN` to `0`, locks
+`OTP_DEBUGEN_LOCK` (`0x10F`) so software cannot re-enable debug ports,
+explicitly writes `GLITCH_DETECTOR_SENSITIVITY` (`DEFAULT = 0xDE` override with
+matched `DET0..3` + `DET0_INV..3_INV` at `XORBIT_GLITCH_DETECTOR_SENS`, default
+level 2 = `0xDE0055AA`) before locking `GLITCH_DETECTOR_LOCK`, sets
+`OTP_BOOTDIS`, and holds both `USBCTRL` and `JTAG` in hardware reset.
 
 ---
 
@@ -228,8 +280,9 @@ use:
    picotool otp get -c 3 OTP_DATA_BOOT_FLAGS0
    ```
    Confirm `OTP_DATA_CRIT1` has `SECURE_BOOT_ENABLE = 1`,
-   `SECURE_DEBUG_DISABLE = 1`, `DEBUG_DISABLE = 1`, and
-   `GLITCH_DETECTOR_ENABLE = 1` across all 8 redundant rows (`0x000017`).
+   `SECURE_DEBUG_DISABLE = 1`, `DEBUG_DISABLE = 1`,
+   `GLITCH_DETECTOR_ENABLE = 1`, and `GLITCH_DETECTOR_SENS = 2` (or `3`) across
+   all 8 redundant rows (`0x000057` for level 2, or `0x000077` for level 3).
 
 2. **Physical SWD Probe Rejection Check:**
    Connect an SWD debug probe to the 3-pin `DEBUG` header while the production

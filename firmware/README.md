@@ -64,7 +64,14 @@ ctest --test-dir build-host --output-on-failure
   - Strict SRAM W^X + 32-byte read-only Stack Guard via Cortex-M33 PMSAv8 MPU
     (`0x20000000..0x20081FFF` marked `XN`, plus hardware `MSPLIM` trapping)
     with all executable code kept in Flash.
-  - RP2350 hardware Glitch Detector armed and locked at boot.
+  - RP2350 hardware Glitch Detector sensitivity configured (`DEFAULT=0xDE`
+    override at `XORBIT_GLITCH_DETECTOR_SENS`, default level 2 = `0xDE0055AA`),
+    armed, and locked at boot; `POWMAN->CHIP_RESET.HAD_GLITCH_DETECT` and
+    `GLITCH_DETECTOR->TRIG_STATUS` inspected on boot to surface a tamper alert
+    requiring explicit user acknowledgement.
+  - RP2350 Redundancy Coprocessor (CP7 / `hardware/rcp.h`) hardening across
+    mode dispatch, derivation step sequence counters, dual SHA-256 comparison,
+    TRNG health checks, and RNG90 CRC/status parsing (`src/entropy/xorbit_rcp.h`).
   - Per-boot `-fstack-protector-strong` stack canary (`__stack_chk_guard`)
     seeded from the RP2350 hardware TRNG with NUL low byte (eliminating newlib's
     static `0xff0a0000` `__stack_chk_init` and `_malloc_r`/`_raise_r` bloat).
@@ -92,6 +99,6 @@ ctest --test-dir build-host --output-on-failure
 
 ## Roadmap
 
-For the original design specification and remaining Phase 4 items (such as RCP
-hardened counters, `docs/SECURITY_MODEL.md`, and host bench capture scripts),
-see [`PLAN.md`](PLAN.md).
+For the original design specification and remaining Phase 4 items (such as
+`docs/SECURITY_MODEL.md` and host bench capture scripts), see
+[`PLAN.md`](PLAN.md).

@@ -143,6 +143,57 @@ void ux_view_boot_splash(void) {
 }
 
 /* =========================================================================
+ * 1b. BOOT-TIME GLITCH / TAMPER ALERT SCREEN
+ * ========================================================================= */
+
+void ux_view_glitch_warning(uint32_t trig_status) {
+    viewport_t vp = get_viewport();
+    gfx_clear(COL_BG);
+    gfx_draw_header("TAMPER ALERT", "GLITCH", COL_RED);
+
+    char det_line[40];
+    if (trig_status != 0U) {
+        snprintf(det_line, sizeof(det_line), "HW Glitch Reset (DET=0x%X)",
+                 (unsigned)(trig_status & 0xFU));
+    } else {
+        snprintf(det_line, sizeof(det_line), "HW Glitch Reset (POWMAN)");
+    }
+
+    if (!vp.tall) {
+        gfx_fill_rect(6, 21, vp.w - 12, 95, COL_CARD_ERR);
+        gfx_stroke_rect(6, 21, vp.w - 12, 95, COL_RED, 2);
+
+        gfx_draw_text_centered("GLITCH DETECTED!", 27, COL_RED, 1, 0, vp.w);
+        gfx_draw_text_centered(det_line, 38, COL_RED_LIGHT, 1, 0, vp.w);
+        gfx_hline(16, 49, vp.w - 32, COL_DIV_ERR);
+
+        gfx_draw_text_centered("Power/clock disturbance or", 56, COL_SLATE_200, 1, 0, vp.w);
+        gfx_draw_text_centered("physical tamper tripped reset.", 68, COL_SLATE_200, 1, 0, vp.w);
+        gfx_draw_text_centered("Check 5V USB supply or halt.", 84, COL_AMBER, 1, 0, vp.w);
+        gfx_draw_text_centered("B=WIPE+HALT   A=ACK+CONTINUE", 101, COL_SLATE_300, 1, 0, vp.w);
+    } else {
+        int card_y = vp.content_top + 9;
+        int card_h = vp.content_h - 18;
+        gfx_fill_rect(8, card_y, vp.w - 16, card_h, COL_CARD_ERR);
+        gfx_stroke_rect(8, card_y, vp.w - 16, card_h, COL_RED, 2);
+
+        gfx_draw_text_centered("GLITCH ALERT!", card_y + 14, COL_RED, 2, 0, vp.w);
+        gfx_draw_text_centered(det_line, card_y + 36, COL_RED_LIGHT, 1, 0, vp.w);
+        gfx_hline(18, card_y + 50, vp.w - 36, COL_DIV_ERR);
+
+        gfx_draw_text_centered("Power/clock disturbance or", card_y + 66, COL_SLATE_200, 1, 0, vp.w);
+        gfx_draw_text_centered("physical tamper tripped the", card_y + 82, COL_SLATE_200, 1, 0, vp.w);
+        gfx_draw_text_centered("RP2350 hardware detector.", card_y + 98, COL_SLATE_200, 1, 0, vp.w);
+        gfx_draw_text_centered("Check 5V USB supply or halt.", card_y + 120, COL_AMBER, 1, 0, vp.w);
+        gfx_hline(18, card_y + card_h - 40, vp.w - 36, COL_DIV_ERR);
+        gfx_draw_text_centered("PRESS A TO ACKNOWLEDGE", card_y + card_h - 24, COL_AMBER, 1, 0, vp.w);
+    }
+
+    gfx_draw_footer("B:Wipe & Halt", "A:Acknowledge", COL_RED_LIGHT);
+    display_flush();
+}
+
+/* =========================================================================
  * 2. MODE SELECT (Horizontal-Scroll Card Carousel)
  * ========================================================================= */
 

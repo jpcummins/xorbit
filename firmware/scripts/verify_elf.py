@@ -16,6 +16,9 @@
 #      xorbit_seed_stack_canary runs without stack-protector self-checks.
 #   5. Zero executable CODE sections reside in SRAM (0x20000000..0x20081FFF),
 #      preserving strict SRAM W^X.
+#   6. RP2350 Redundancy Coprocessor (CP7 / p7) instructions are emitted in all
+#      critical security gates (derivation combiners, dual SHA-256 verification,
+#      TRNG driver, RNG90 response parser, and release hardening/main dispatch).
 
 import os
 import re
@@ -59,6 +62,26 @@ FORBIDDEN_RELEASE_SYMS = (
     "raise",
     "signal",
     "_signal_r",
+)
+
+REQUIRED_RCP_FUNCS_COMMON = (
+    "xorbit_ct_equal_rbool",
+    "xorbit_sha256_verified",
+    "rp2350_trng_read_blocks",
+    "rng90_parse_random_rsp",
+)
+
+REQUIRED_RCP_FUNCS_RELEASE = (
+    "xorbit_derive_2src",
+    "xorbit_derive_3src",
+    "xorbit_derive_dice_only",
+    "xorbit_derive_rng_only",
+    "security_init_release",
+    "main",
+)
+
+REQUIRED_RCP_FUNCS_BENCH = (
+    "security_init_bench",
 )
 
 
@@ -156,6 +179,29 @@ def verify_target(build_dir: str, tgt: str) -> None:
     if "__stack_chk_fail" in seed_asm:
         raise SystemExit(f"{tgt}: xorbit_seed_stack_canary must be no_stack_protector")
 
+    rcp_funcs = list(REQUIRED_RCP_FUNCS_COMMON)
+    if "_release_" in tgt:
+        rcp_funcs.extend(REQUIRED_RCP_FUNCS_RELEASE)
+    else:
+        rcp_funcs.extend(REQUIRED_RCP_FUNCS_BENCH)
+    cp7_re = re.compile(r"\b(?:mrc|mcr|mcrr|mrrc|cdp)2?\s+(?:p7|7),")
+    self_iequal_re = re.compile(r"\bmcrr2?\s+(?:p7|7),\s*7,\s*(\w+),\s*\1,\s*cr?0\b")
+    rcp_instr_total = 0
+    for fn_name in rcp_funcs:
+        fn_asm = extract_func_disasm(disasm, fn_name)
+        if not fn_asm:
+            raise SystemExit(f"{tgt}: missing RCP-hardened function {fn_name} in disassembly")
+        matches = cp7_re.findall(fn_asm)
+        if not matches:
+            raise SystemExit(
+                f"{tgt}: {fn_name} contains zero CP7 (p7) RCP instructions"
+            )
+        if self_iequal_re.search(fn_asm):
+            raise SystemExit(
+                f"{tgt}: {fn_name} contains degenerate self-comparing rcp_iequal(rX, rX)"
+            )
+        rcp_instr_total += len(matches)
+
     with open(bin_path, "rb") as f:
         vec_bytes = f.read(16 * 4)
     vectors = struct.unpack("<16I", vec_bytes)
@@ -181,7 +227,7 @@ def verify_target(build_dir: str, tgt: str) -> None:
 
     print(
         f"  [OK] {tgt}: .secret_bss=0x{sec_start:08x}..0x{sec_end:08x} (== __bss_end__), "
-        f"vectors[2..15]->0x{expected_thumb:08x}, SRAM W^X clean"
+        f"vectors[2..15]->0x{expected_thumb:08x}, CP7 RCP={rcp_instr_total} ops, SRAM W^X clean"
     )
 
 

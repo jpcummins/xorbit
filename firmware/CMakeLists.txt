@@ -125,13 +125,20 @@ pico_sdk_init()
 # below __StackBottom for the 32-byte MPU stack guard and HardFault frame.
 add_compile_definitions(PICO_STACK_SIZE=0xC00)
 
-# Pure C auditable entropy core (zero Pico SDK / zero board macros, compiled once)
+# Pure C auditable entropy core (host-buildable with zero SDK dependencies;
+# on RP2350 builds, links header-only hardware_rcp for CP7 fault-injection
+# hardening via src/entropy/xorbit_rcp.h).
 add_library(xorbit_entropy STATIC
     ${XORBIT_ENTROPY_SOURCES}
     src/drivers/rng90_proto.c
 )
 target_include_directories(xorbit_entropy PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(xorbit_entropy PRIVATE ${XORBIT_WARNING_FLAGS})
+target_link_libraries(xorbit_entropy PRIVATE
+    pico_base_headers
+    pico_platform_headers
+    hardware_rcp
+)
 
 # Shared board-agnostic firmware C sources (zero XORBIT_BOARD_* macros)
 set(XORBIT_SHARED_C_SOURCES

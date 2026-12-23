@@ -7,7 +7,8 @@
  * verification, provisioning checks, and statistical entropy capture:
  *   selftest
  *   lockdown
- *   fault-test <warm-reset|nmi|hardfault|usagefault|memmanage|stack-guard|stack-overflow|busfault|panic|stack-canary> [reboot]
+ *   glitch-bench <level 0..3> [duration_ms]
+ *   fault-test <warm-reset|nmi|hardfault|usagefault|memmanage|stack-guard|stack-overflow|busfault|panic|stack-canary|rcp|glitch> [reboot]
  *   trng-raw <bytes>
  *   trng-restart <N> <B>
  *   rng90-raw <bytes> [sleep|awake]
@@ -19,11 +20,14 @@
 #include "drivers/rp2350_sha256.h"
 #include "drivers/rp2350_trng.h"
 #include "entropy/xorbit_entropy.h"
+#include "entropy/xorbit_rcp.h"
 #include "security/harden.h"
 
 #include "hardware/regs/addressmap.h"
+#include "hardware/regs/glitch_detector.h"
 #include "hardware/regs/m33.h"
 #include "hardware/regs/sha256.h"
+#include "hardware/structs/glitch_detector.h"
 #include "hardware/structs/scb.h"
 #include "hardware/structs/sha256.h"
 #include "hardware/sync.h"
@@ -78,12 +82,20 @@ static void print_lockdown_report(const xorbit_security_status_t *st) {
            (unsigned long)st->otp_key_valid,
            (unsigned long)st->otp_debugen,
            (unsigned long)st->otp_debugen_lock);
-    printf("  SECURE_BOOT=%u DEBUG_DISABLE=%u SECURE_DEBUG_DISABLE=%u GLITCH_DET=%u DHCSR_DBG=%u\n",
+    printf("  SECURE_BOOT=%u DEBUG_DISABLE=%u SECURE_DEBUG_DISABLE=%u GLITCH_DET=%u GLITCH_SENS=%u DHCSR_DBG=%u\n",
            st->otp_secure_boot ? 1U : 0U,
            st->otp_debug_disabled ? 1U : 0U,
            st->otp_secure_debug_disabled ? 1U : 0U,
            st->otp_glitch_detector ? 1U : 0U,
+           (unsigned)st->otp_glitch_sens,
            st->debugger_halting_enabled ? 1U : 0U);
+    printf("Glitch Det  : armed=%u locked=%u sens=0x%08lX had_glitch=%u trig=0x%X (CHIP_RESET=0x%08lX)\n",
+           st->glitch_detector_armed ? 1U : 0U,
+           st->glitch_detector_locked ? 1U : 0U,
+           (unsigned long)st->glitch_sensitivity,
+           st->had_glitch_detect ? 1U : 0U,
+           (unsigned)(st->glitch_trig_status & 0xFU),
+           (unsigned long)st->powman_chip_reset);
 }
 
 static void cmd_lockdown(void) {
@@ -112,6 +124,8 @@ static void cmd_lockdown(void) {
            st.stack_guard_armed ? 1U : 0U);
     printf("Stack Canary: %s (RP2350 TRNG-seeded, NUL low byte)\n",
            st.stack_canary_armed ? "PASS" : "FAIL");
+    printf("CP7 RCP     : %s (salted & active)\n",
+           st.rcp_armed ? "PASS" : "FAIL");
     print_lockdown_report(&st);
     printf("=== STATUS DONE ===\n");
 }
@@ -136,6 +150,8 @@ static void cmd_selftest(void) {
            (unsigned long)st.msplim);
     printf("Stack Canary: %s (RP2350 TRNG-seeded, NUL low byte)\n",
            st.stack_canary_armed ? "PASS" : "FAIL");
+    printf("CP7 RCP     : %s (salted & active)\n",
+           st.rcp_armed ? "PASS" : "FAIL");
     print_lockdown_report(&st);
 
     /* 1. Dual HW+SW SHA-256 test ("abc") */
@@ -278,6 +294,18 @@ static void cmd_fault_test(const char *kind, bool auto_reboot) {
         panic("bench fault-test");
     } else if (strcmp(kind, "stack-canary") == 0) {
         trigger_stack_canary_fault();
+    } else if (strcmp(kind, "rcp") == 0) {
+        /* Intentionally feed RCP_MASK_FALSE to rcp_btrue() to verify CP7
+         * fault-injection trap escalates cleanly into panic_wipe.S. */
+        xorbit_rcp_btrue(xorbit_rcp_opaque_u32(XORBIT_RBOOL_FALSE));
+    } else if (strcmp(kind, "glitch") == 0) {
+        /* Arm the glitch detector at release sensitivity and simulate a
+         * detector hit via TRIG_FORCE (resets swcore and latches
+         * POWMAN->CHIP_RESET.HAD_GLITCH_DETECT for inspection after reboot). */
+        security_arm_glitch_detector_unlocked(XORBIT_GLITCH_DETECTOR_SENS);
+        glitch_detector_hw->trig_force = GLITCH_DETECTOR_TRIG_STATUS_DET0_BITS;
+        __dsb();
+        __isb();
     } else {
         if (auto_reboot) {
             watchdog_disable();
@@ -286,13 +314,69 @@ static void cmd_fault_test(const char *kind, bool auto_reboot) {
         rp2350_sha256_hw_wipe();
         xorbit_zeroize((void *)(uintptr_t)&g_bench_secret_canary[0], sizeof(g_bench_secret_canary));
         xorbit_zeroize((void *)(uintptr_t)&stack_sentinel[0], sizeof(stack_sentinel));
-        printf("Unknown fault-test mode '%s'. Expected: warm-reset | nmi | hardfault | usagefault | memmanage | stack-guard | stack-overflow | busfault | panic | stack-canary\n",
+        printf("Unknown fault-test mode '%s'. Expected: warm-reset | nmi | hardfault | usagefault | memmanage | stack-guard | stack-overflow | busfault | panic | stack-canary | rcp | glitch\n",
                kind);
         return;
     }
 
     /* Unreachable when fault trap succeeds */
     printf("FAIL: fault-test '%s' did not trap!\n", kind);
+}
+
+static void cmd_glitch_bench(uint32_t level, uint32_t duration_ms) {
+    if (level > 3U) {
+        printf("ERR glitch-bench: level must be 0..3\n");
+        return;
+    }
+    if (duration_ms < 100U) {
+        duration_ms = 100U;
+    }
+    if (duration_ms > 60000U) {
+        duration_ms = 60000U;
+    }
+
+    uint32_t sens_word = security_glitch_sensitivity_word(level);
+    printf("GLITCH-BENCH: arming unlocked sensitivity level=%lu (REG=0x%08lX) for %lu ms...\n",
+           (unsigned long)level, (unsigned long)sens_word, (unsigned long)duration_ms);
+    stdio_flush();
+
+    glitch_detector_hw->trig_status = GLITCH_DETECTOR_TRIG_STATUS_BITS;
+    security_arm_glitch_detector_unlocked(level);
+
+    /* Exercise peak board current steps (TRNG + Dual HW/SW SHA-256 + LCD
+     * backlight PWM sweeps) to verify zero false glitch resets at 150 MHz. */
+    uint8_t saved_bl = display_get_brightness();
+    uint8_t trng_raw[XORBIT_TRNG_RAW_BYTES];
+    uint8_t digest[XORBIT_SHA256_DIGEST_SIZE];
+    uint32_t iters = 0U;
+    absolute_time_t end_t = make_timeout_time_ms(duration_ms);
+
+    while (!time_reached(end_t)) {
+        display_set_brightness(((iters & 1U) == 0U) ? 100U : 10U);
+        xorbit_err_t err = rp2350_trng_read_blocks(trng_raw);
+        if (err == XORBIT_OK) {
+            err = xorbit_trng_condition(trng_raw, sizeof(trng_raw), digest);
+        }
+        if (err != XORBIT_OK) {
+            xorbit_zeroize(trng_raw, sizeof(trng_raw));
+            xorbit_zeroize(digest, sizeof(digest));
+            display_set_brightness(saved_bl);
+            printf("FAIL glitch-bench: crypto/TRNG error %d at iter %lu\n",
+                   (int)err, (unsigned long)iters);
+            return;
+        }
+        iters++;
+    }
+
+    display_set_brightness(saved_bl);
+    xorbit_zeroize(trng_raw, sizeof(trng_raw));
+    xorbit_zeroize(digest, sizeof(digest));
+
+    uint32_t trig = glitch_detector_hw->trig_status & GLITCH_DETECTOR_TRIG_STATUS_BITS;
+    printf("PASS glitch-bench: level=%lu completed %lu TRNG+SHA256+PWM cycles (SENS=0x%08lX TRIG=0x%X)\n",
+           (unsigned long)level, (unsigned long)iters,
+           (unsigned long)glitch_detector_hw->sensitivity,
+           (unsigned)trig);
 }
 
 static void write_raw_bytes(const uint8_t *buf, size_t len) {
@@ -428,6 +512,12 @@ int main(void) {
             cmd_selftest();
         } else if (strcmp(line, "lockdown") == 0) {
             cmd_lockdown();
+        } else if (strncmp(line, "glitch-bench ", 13U) == 0) {
+            unsigned long lvl = 0UL;
+            unsigned long dur = 5000UL;
+            if (sscanf(line + 13U, "%lu %lu", &lvl, &dur) >= 1) {
+                cmd_glitch_bench((uint32_t)lvl, (uint32_t)dur);
+            }
         } else if (strncmp(line, "fault-test ", 11U) == 0) {
             char kind[24] = {0};
             char opt[16]  = {0};
@@ -453,7 +543,7 @@ int main(void) {
             size_t n = (size_t)strtoul(line + 9U, NULL, 10);
             cmd_combined(n);
         } else {
-            printf("Commands: selftest | lockdown | fault-test <mode> [reboot] | trng-raw <B> | trng-restart <N> <B> | rng90-raw <B> [sleep|awake] | combined <B>\n");
+            printf("Commands: selftest | lockdown | glitch-bench <0..3> [ms] | fault-test <mode> [reboot] | trng-raw <B> | trng-restart <N> <B> | rng90-raw <B> [sleep|awake] | combined <B>\n");
         }
     }
 }

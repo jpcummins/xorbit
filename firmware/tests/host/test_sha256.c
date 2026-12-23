@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "entropy/xorbit_entropy.h"
+#include "entropy/xorbit_rcp.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -126,12 +127,16 @@ static void test_ct_equal_and_zeroize(void) {
         b[i] = a[i];
     }
     CHECK(xorbit_ct_equal(a, b, sizeof(a)), "ct_equal identical");
+    CHECK(xorbit_ct_equal_rbool(a, b, sizeof(a)) == XORBIT_RBOOL_TRUE, "ct_equal_rbool identical");
     b[31] ^= 0x01U;
     CHECK(!xorbit_ct_equal(a, b, sizeof(a)), "ct_equal single-bit diff at end");
+    CHECK(xorbit_ct_equal_rbool(a, b, sizeof(a)) == XORBIT_RBOOL_FALSE, "ct_equal_rbool diff at end");
     b[31] = a[31];
     b[0] ^= 0x80U;
     CHECK(!xorbit_ct_equal(a, b, sizeof(a)), "ct_equal single-bit diff at start");
+    CHECK(xorbit_ct_equal_rbool(a, b, sizeof(a)) == XORBIT_RBOOL_FALSE, "ct_equal_rbool diff at start");
     CHECK(!xorbit_ct_equal(NULL, b, sizeof(a)), "ct_equal NULL rejected");
+    CHECK(xorbit_ct_equal_rbool(NULL, b, sizeof(a)) == XORBIT_RBOOL_FALSE, "ct_equal_rbool NULL rejected");
 
     xorbit_zeroize(a, sizeof(a));
     uint8_t zeros[32] = {0};
