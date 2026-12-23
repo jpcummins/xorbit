@@ -74,6 +74,9 @@ void display_wipe_gram(void) {
         memset(g_mock_fb, 0, display_framebuffer_bytes());
     }
 }
+void display_fault_wipe(void) {
+    display_wipe_gram();
+}
 
 static size_t count_non_bg_pixels(uint16_t bg) {
     size_t n = 0U;

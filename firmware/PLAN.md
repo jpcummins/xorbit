@@ -2,11 +2,11 @@
 
 > **Document status:** This file is the original architecture blueprint and
 > phased roadmap. For what is currently implemented in the tree (including
-> supported displays, build targets, and active hardening), see
-> [`README.md`](README.md). Items marked *(planned)* below—such as RCP hardened
-> counters, an MPU stack guard region, `panic_wipe.S`, `tests/bench/capture_entropy.py`,
-> `docs/SECURITY_MODEL.md`, and `docs/PROVISIONING.md`—are tracked for Phase 4
-> and are not yet implemented.
+> supported displays, build targets, active fault/release hardening, and
+> [`docs/PROVISIONING.md`](docs/PROVISIONING.md)), see [`README.md`](README.md).
+> Remaining items marked *(planned)* below—such as RCP hardened counters,
+> `tests/bench/capture_entropy.py`, and `docs/SECURITY_MODEL.md`—are tracked for
+> Phase 4 and are not yet implemented.
 
 **Target Hardware:** Raspberry Pi Pico 2 (RP2350) + Waveshare Pico-LCD-1.14 (240×135 IPS) or Pico-LCD-1.3 (240×240 IPS), with optional xorbit-pi Rev A RNG90 Pass-Through Board (3-board upgrade)  
 **Hardware Reference:** `../hardware/xorbit-rng90` (`PROJECT_PLAN.md`, `HARDWARE_DESIGN.md`, `SCHEMATIC.md`)  
@@ -141,8 +141,8 @@ firmware/
 │   │   ├── st7789.c               # Waveshare ST7789 SPI display driver + full GRAM wipe
 │   │   └── input.c                # 2 buttons (A/B tap + hold) + 5-way joystick debounce & simultaneous multi-switch rejection
 │   ├── security/                  # ★ RP2350 HARDENING
-│   │   ├── harden.c               # USB reset hold, MPU SRAM W^X, Glitch Detector, .secret_bss + GRAM wipe/halt
-│   │   └── panic_wipe.S           # (planned) Assembly HardFault/SecureFault wipe of .secret_bss + stack + regs -> halt
+│   │   ├── harden.c               # USB/JTAG reset hold, OTP_DEBUGEN lock, MPU SRAM W^X + Stack Guard, Glitch Detector, wipe/halt
+│   │   └── panic_wipe.S           # Stackless assembly NMI/HardFault/MemManage/BusFault/UsageFault/SecureFault wipe -> WFI halt
 │   ├── ux/                        # ★ ABSTRACTED UX BOUNDARY for the physical device
 │   │   ├── ux_interface.h         # Narrow contract: mode select, rng-only warning, dice input, mnemonic, error, wipe
 │   │   ├── gfx.c / ux_view.c      # Viewport-adaptive renderer & presenter (host-tested across LCD sizes)
@@ -162,7 +162,7 @@ firmware/
 │       └── capture_entropy.py     # (planned) Host script to capture trng-raw / trng-restart / rng90-raw / combined streams
 └── docs/
     ├── SECURITY_MODEL.md          # (planned) Threat model, guarantees, and explicit limitations per mode
-    └── PROVISIONING.md            # (planned) Step-by-step Secure Boot signing & OTP provisioning runbook
+    └── PROVISIONING.md            # Hardware fault-path testing, Secure Boot signing & OTP debug-lockdown runbook
 ```
 
 ### UX Abstraction Contract (`src/ux/ux_interface.h`)

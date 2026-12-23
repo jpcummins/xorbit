@@ -57,16 +57,28 @@ ctest --test-dir build-host --output-on-failure
   state machine (4 generation modes, dice entry, paged 24-word display, backup
   verification quiz, and wipe/halt confirmation).
 - [`src/security/`](src/security/) & [`linker/xorbit_memmap.ld`](linker/xorbit_memmap.ld)
-  — Release hardening:
-  - USB controller permanently held in hardware reset (`RESETS_RESET_USBCTRL_BITS`).
-  - Strict SRAM W^X via Cortex-M33 MPU (`0x20000000..0x20081FFF` marked `XN`)
+  — Release & fault hardening:
+  - USB and JTAG controllers permanently held in hardware reset
+    (`RESETS_RESET_USBCTRL_BITS | RESETS_RESET_JTAG_BITS`) and `OTP_DEBUGEN`
+    cleared and locked (`OTP_DEBUGEN_LOCK`).
+  - Strict SRAM W^X + 32-byte read-only Stack Guard via Cortex-M33 PMSAv8 MPU
+    (`0x20000000..0x20081FFF` marked `XN`, plus hardware `MSPLIM` trapping)
     with all executable code kept in Flash.
-  - RP2350 hardware Glitch Detector armed at boot.
+  - RP2350 hardware Glitch Detector armed and locked at boot.
   - Dual HW+SW SHA-256 cross-checking on every digest.
-  - Dedicated `.secret_bss` linker section wiped alongside ST7789 display GRAM
-    and hardware SHA-256 registers before halting until power-cycle.
+  - Dedicated `.secret_bss` linker section included in `__bss_start__..__bss_end__`
+    (cleared by `crt0.S` and early startup preinit alongside unused stack SRAM)
+    and wiped unconditionally on completion or any CPU fault (`NMI`,
+    `HardFault`, `MemManage`, `BusFault`, `UsageFault`, `SecureFault`, `_exit`,
+    stack-protector trap) by stackless assembly (`src/security/panic_wipe.S`),
+    together with Core 0 stack SRAM, hardware `SHA-256`/`TRNG`/`I2C0` registers,
+    ST7789 display GRAM, and CPU/FPU registers before halting in `WFI`.
 - [`src/apps/`](src/apps/) — `main_release.c` (production) and `main_bench.c`
-  (USB CDC serial selftest and raw entropy streaming CLI).
+  (USB CDC serial `selftest`, `lockdown`, `fault-test`, and raw entropy
+  streaming CLI).
+- [`docs/PROVISIONING.md`](docs/PROVISIONING.md) — Hardware fault-path testing
+  (`pico-bench`), Secure Boot signing, OTP provisioning, and SWD debug lockdown
+  verification runbook.
 - [`tests/host/`](tests/host/) — Host unit tests covering SHA-256, dice input,
   BIP-39 vectors, RNG90 framing/CRC-16, fail-closed derivation modes, and
   viewport-adaptive UX layouts.
@@ -76,6 +88,6 @@ ctest --test-dir build-host --output-on-failure
 
 ## Roadmap
 
-For the original design specification and remaining Phase 4 hardening/provisioning
-work (such as Secure Boot OTP runbooks, assembly fault-handler wiping, and
-bench capture scripts), see [`PLAN.md`](PLAN.md).
+For the original design specification and remaining Phase 4 items (such as RCP
+hardened counters, `docs/SECURITY_MODEL.md`, and host bench capture scripts),
+see [`PLAN.md`](PLAN.md).

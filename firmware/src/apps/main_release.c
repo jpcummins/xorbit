@@ -3,14 +3,18 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Lifecycle:
- *   1. security_init_release() (USB held in reset, MPU W^X, Glitch Detector, HW SHA-256)
+ *   0. Early startup (crt0.S + xorbit_early_security_init): clears .secret_bss
+ *      and unused stack SRAM, arms Cortex-M33 fault-wipe vectors (panic_wipe.S),
+ *      MSPLIM, and MPU SRAM W^X + 32-byte Stack Guard.
+ *   1. security_init_release() (USB & JTAG held in reset, OTP_DEBUGEN locked,
+ *      MPU W^X + Stack Guard, Glitch Detector armed & locked, HW SHA-256)
  *   2. Initialize ST7789 display, 5-way joystick + A/B buttons, and I2C0
  *   3. Probe for optional Microchip RNG90 at boot:
  *        - If present: show 3-Source XOR option in mode menu
  *        - If absent:  hide 3-Source XOR option from mode menu
  *   4. Run UX flow (Boot Splash -> Mode Select -> Pre-generation Gate ->
  *      Strict Mode Derivation -> 24-Word Display + 24-Word Verification Quiz)
- *   5. Wipe ST7789 GRAM + .secret_bss + halt until USB power-cycle.
+ *   5. Wipe ST7789 GRAM + .secret_bss + stack + crypto/CPU registers + halt.
  */
 #include "drivers/display.h"
 #include "drivers/input.h"
@@ -64,6 +68,7 @@ int main(void) {
         }
 
         /* Strict mode dispatch — zero silent fallback between modes */
+        xorbit_zeroize(g_word_indices, sizeof(g_word_indices));
         ux_gen_begin(mode);
         xorbit_err_t err = XORBIT_ERR_INVALID_ARG;
 

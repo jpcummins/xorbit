@@ -2,9 +2,12 @@
  * xorbit-pi Bench & Hardware Bring-Up Firmware (pico-bench)
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * Links the exact unmodified production entropy and driver .c files and
- * exposes a USB CDC serial CLI for hardware bring-up and statistical testing:
+ * Links the exact unmodified production entropy, driver, and assembly fault-wipe
+ * sources and exposes a USB CDC serial CLI for hardware bring-up, fault-path
+ * verification, provisioning checks, and statistical entropy capture:
  *   selftest
+ *   lockdown
+ *   fault-test <warm-reset|nmi|hardfault|usagefault|memmanage|stack-guard|stack-overflow|busfault|panic> [reboot]
  *   trng-raw <bytes>
  *   trng-restart <N> <B>
  *   rng90-raw <bytes> [sleep|awake]
@@ -18,18 +21,124 @@
 #include "entropy/xorbit_entropy.h"
 #include "security/harden.h"
 
+#include "hardware/regs/addressmap.h"
+#include "hardware/regs/m33.h"
+#include "hardware/regs/sha256.h"
+#include "hardware/structs/scb.h"
+#include "hardware/structs/sha256.h"
+#include "hardware/sync.h"
+#include "hardware/watchdog.h"
 #include "pico/stdlib.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__GNUC__) && defined(PICO_RP2350)
+#define SECRET_BSS   __attribute__((section(".secret_bss")))
+#define UNINIT_DATA  __attribute__((section(".uninitialized_data")))
+#else
+#define SECRET_BSS
+#define UNINIT_DATA
+#endif
+
+#define BENCH_WARM_MARKER_MAGIC 0x5842574DU /* "XBWM" */
+
+extern uint8_t __secret_bss_start__[];
+extern uint8_t __secret_bss_end__[];
+
+static volatile uint8_t  g_bench_secret_canary[32] SECRET_BSS;
+static volatile uint32_t g_bench_uninit_marker     UNINIT_DATA;
+
+static bool g_boot_secret_bss_zeroed = false;
+static bool g_boot_had_warm_marker   = false;
+static bool g_boot_after_fault_wdt   = false;
+
+static void capture_boot_wipe_diagnostics(void) {
+    const uint8_t *p   = &__secret_bss_start__[0];
+    const uint8_t *end = &__secret_bss_end__[0];
+    uint8_t acc = 0U;
+    while (p < end) {
+        acc |= *p++;
+    }
+    g_boot_secret_bss_zeroed = (acc == 0U);
+    g_boot_had_warm_marker   = (g_bench_uninit_marker == BENCH_WARM_MARKER_MAGIC);
+    g_boot_after_fault_wdt   = watchdog_enable_caused_reboot();
+    g_bench_uninit_marker    = 0U;
+}
+
+static void print_lockdown_report(const xorbit_security_status_t *st) {
+    bool prod_locked = st->otp_secure_boot &&
+                       st->otp_debug_disabled &&
+                       st->otp_secure_debug_disabled &&
+                       st->otp_glitch_detector &&
+                       !st->debugger_halting_enabled;
+    printf("OTP Lockdown: %s (CRITICAL=0x%06lX KEY_VALID=0x%02lX DEBUGEN=0x%03lX LOCK=0x%03lX)\n",
+           prod_locked ? "PRODUCTION_LOCKED" : "DEV_UNLOCKED",
+           (unsigned long)st->otp_critical,
+           (unsigned long)st->otp_key_valid,
+           (unsigned long)st->otp_debugen,
+           (unsigned long)st->otp_debugen_lock);
+    printf("  SECURE_BOOT=%u DEBUG_DISABLE=%u SECURE_DEBUG_DISABLE=%u GLITCH_DET=%u DHCSR_DBG=%u\n",
+           st->otp_secure_boot ? 1U : 0U,
+           st->otp_debug_disabled ? 1U : 0U,
+           st->otp_secure_debug_disabled ? 1U : 0U,
+           st->otp_glitch_detector ? 1U : 0U,
+           st->debugger_halting_enabled ? 1U : 0U);
+}
+
+static void cmd_lockdown(void) {
+    xorbit_security_status_t st;
+    security_read_status(&st);
+    printf("=== xorbit-pi SECURITY & LOCKDOWN STATUS ===\n");
+    printf("Secret BSS  : 0x%08lX..0x%08lX (%lu bytes, boot_zeroed=%s)\n",
+           (unsigned long)st.secret_bss_start,
+           (unsigned long)st.secret_bss_end,
+           (unsigned long)(st.secret_bss_end - st.secret_bss_start),
+           g_boot_secret_bss_zeroed ? "YES" : "NO");
+    printf("Stack & Grd : guard=0x%08lX..0x%08lX stack=0x%08lX..0x%08lX MSPLIM=0x%08lX\n",
+           (unsigned long)st.stack_guard_base,
+           (unsigned long)(st.stack_bottom - 1U),
+           (unsigned long)st.stack_bottom,
+           (unsigned long)st.stack_top,
+           (unsigned long)st.msplim);
+    printf("Fault Traps : %s (SHCSR=0x%08lX CCR=0x%08lX)\n",
+           st.fault_vectors_armed ? "PASS" : "FAIL",
+           (unsigned long)st.shcsr,
+           (unsigned long)st.ccr);
+    printf("MPU W^X+Grd : %s (MPU_CTRL=0x%08lX wx=%u guard=%u)\n",
+           (st.mpu_wx_armed && st.stack_guard_armed) ? "PASS" : "FAIL",
+           (unsigned long)st.mpu_ctrl,
+           st.mpu_wx_armed ? 1U : 0U,
+           st.stack_guard_armed ? 1U : 0U);
+    print_lockdown_report(&st);
+    printf("=== STATUS DONE ===\n");
+}
+
 static void cmd_selftest(void) {
     printf("=== xorbit-pi BENCH SELFTEST ===\n");
+
+    /* 0. Startup .secret_bss zero-init, fault vectors, and MPU W^X + Stack Guard */
+    xorbit_security_status_t st;
+    security_read_status(&st);
+    printf("Secret BSS  : %s (%lu bytes zeroed at boot%s%s)\n",
+           g_boot_secret_bss_zeroed ? "PASS" : "FAIL",
+           (unsigned long)(st.secret_bss_end - st.secret_bss_start),
+           g_boot_had_warm_marker ? ", warm-SRAM retention verified" : "",
+           g_boot_after_fault_wdt ? ", recovered from fault-halt WDT" : "");
+    printf("Fault Traps : %s (NMI/HF/MM/BF/UF/SF -> panic_wipe.S, SHCSR=0x%08lX)\n",
+           st.fault_vectors_armed ? "PASS" : "FAIL",
+           (unsigned long)st.shcsr);
+    printf("MPU W^X+Grd : %s (SRAM XN + 32B RO guard @ 0x%08lX, MSPLIM=0x%08lX)\n",
+           (st.mpu_wx_armed && st.stack_guard_armed) ? "PASS" : "FAIL",
+           (unsigned long)st.stack_guard_base,
+           (unsigned long)st.msplim);
+    print_lockdown_report(&st);
 
     /* 1. Dual HW+SW SHA-256 test ("abc") */
     uint8_t digest[XORBIT_SHA256_DIGEST_SIZE];
     xorbit_err_t err = xorbit_sha256_verified((const uint8_t *)"abc", 3U, digest);
     printf("Dual SHA-256: %s (err=%d)\n", (err == XORBIT_OK) ? "PASS" : "FAIL", (int)err);
+    xorbit_zeroize(digest, sizeof(digest));
 
     /* 2. RP2350 TRNG 4x192-bit block read with health checks enabled */
     uint8_t trng_raw[XORBIT_TRNG_RAW_BYTES];
@@ -64,6 +173,109 @@ static void cmd_selftest(void) {
     xorbit_zeroize(trng_raw, sizeof(trng_raw));
 }
 
+static void cmd_fault_test(const char *kind, bool auto_reboot) {
+    xorbit_security_status_t st;
+    security_read_status(&st);
+
+    if (strcmp(kind, "warm-reset") == 0) {
+        for (size_t i = 0U; i < sizeof(g_bench_secret_canary); i++) {
+            g_bench_secret_canary[i] = (uint8_t)(0xA5U ^ (uint8_t)i);
+        }
+        g_bench_uninit_marker = BENCH_WARM_MARKER_MAGIC;
+        printf("FAULT-TEST warm-reset: seeded .secret_bss canary @ 0x%08lX and .uninitialized_data marker; rebooting...\n",
+               (unsigned long)(uintptr_t)&g_bench_secret_canary[0]);
+        stdio_flush();
+        sleep_ms(20U);
+        watchdog_reboot(0U, 0U, 10U);
+        for (;;) {
+            __wfi();
+        }
+    }
+
+    /* Seed non-zero sentinels in .secret_bss, Core 0 stack, and HW SHA-256 */
+    volatile uint32_t stack_sentinel[16];
+    for (size_t i = 0U; i < sizeof(g_bench_secret_canary); i++) {
+        g_bench_secret_canary[i] = (uint8_t)(0x5AU ^ (uint8_t)i);
+    }
+    for (size_t i = 0U; i < 16U; i++) {
+        stack_sentinel[i] = 0xDEADBEEFU ^ (uint32_t)i;
+    }
+    sha256_hw->csr   = SHA256_CSR_START_BITS;
+    sha256_hw->wdata = 0xCAFEBABEU;
+
+    printf("FAULT-TEST %s (reboot=%s)\n", kind, auto_reboot ? "yes" : "no");
+    printf("  secret_bss : 0x%08lX..0x%08lX (canary @ 0x%08lX)\n",
+           (unsigned long)st.secret_bss_start,
+           (unsigned long)st.secret_bss_end,
+           (unsigned long)(uintptr_t)&g_bench_secret_canary[0]);
+    printf("  stack_sent : 0x%08lX (SCRATCH_Y 0x20081000..0x20082000)\n",
+           (unsigned long)(uintptr_t)&stack_sentinel[0]);
+    printf("  crypto_hw  : SHA256=0x%08lX TRNG=0x%08lX RESETS=0x%08lX\n",
+           (unsigned long)SHA256_BASE,
+           (unsigned long)TRNG_BASE,
+           (unsigned long)RESETS_BASE);
+    stdio_flush();
+    sleep_ms(25U);
+
+    if (auto_reboot) {
+        g_bench_uninit_marker = BENCH_WARM_MARKER_MAGIC;
+        watchdog_enable(250U, false);
+    }
+
+    if (strcmp(kind, "nmi") == 0) {
+        scb_hw->icsr = M33_ICSR_PENDNMISET_BITS;
+        __dsb();
+        __isb();
+    } else if (strcmp(kind, "hardfault") == 0) {
+        scb_hw->shcsr &= ~M33_SHCSR_USGFAULTENA_BITS;
+        __dsb();
+        __isb();
+        __asm__ __volatile__(".inst.n 0xde00\n" : : : "memory");
+    } else if (strcmp(kind, "usagefault") == 0) {
+        __asm__ __volatile__(".inst.n 0xde00\n" : : : "memory");
+    } else if (strcmp(kind, "memmanage") == 0) {
+        volatile uint16_t sram_stub[2] = { 0xBF00U, 0x4770U }; /* nop; bx lr */
+        uintptr_t sram_fn = ((uintptr_t)&sram_stub[0]) | 1U;
+        __dsb();
+        __isb();
+        __asm__ __volatile__("blx %0\n" : : "r"(sram_fn) : "lr", "memory");
+    } else if (strcmp(kind, "stack-guard") == 0) {
+        volatile uint32_t *guard_word = (volatile uint32_t *)st.stack_guard_base;
+        *guard_word = 0xBAD057ACU;
+        __dsb();
+        __isb();
+    } else if (strcmp(kind, "stack-overflow") == 0) {
+        uintptr_t bad_sp = st.stack_bottom - 16U;
+        __asm__ __volatile__(
+            "mov sp, %0\n\t"
+            "push {r0}\n"
+            :
+            : "r"(bad_sp)
+            : "memory"
+        );
+    } else if (strcmp(kind, "busfault") == 0) {
+        scb_hw->shcsr |= M33_SHCSR_BUSFAULTPENDED_BITS;
+        __dsb();
+        __isb();
+    } else if (strcmp(kind, "panic") == 0) {
+        panic("bench fault-test");
+    } else {
+        if (auto_reboot) {
+            watchdog_disable();
+            g_bench_uninit_marker = 0U;
+        }
+        rp2350_sha256_hw_wipe();
+        xorbit_zeroize((void *)(uintptr_t)&g_bench_secret_canary[0], sizeof(g_bench_secret_canary));
+        xorbit_zeroize((void *)(uintptr_t)&stack_sentinel[0], sizeof(stack_sentinel));
+        printf("Unknown fault-test mode '%s'. Expected: warm-reset | nmi | hardfault | usagefault | memmanage | stack-guard | stack-overflow | busfault | panic\n",
+               kind);
+        return;
+    }
+
+    /* Unreachable when fault trap succeeds */
+    printf("FAIL: fault-test '%s' did not trap!\n", kind);
+}
+
 static void write_raw_bytes(const uint8_t *buf, size_t len) {
     fwrite(buf, 1U, len, stdout);
 }
@@ -76,12 +288,14 @@ static void cmd_trng_raw(size_t total) {
         if (n > sizeof(chunk)) n = sizeof(chunk);
         xorbit_err_t err = rp2350_trng_read_raw(chunk, n);
         if (err != XORBIT_OK) {
+            xorbit_zeroize(chunk, sizeof(chunk));
             fprintf(stderr, "ERR trng-raw: %d\n", (int)err);
             return;
         }
         write_raw_bytes(chunk, n);
         sent += n;
     }
+    xorbit_zeroize(chunk, sizeof(chunk));
     fflush(stdout);
 }
 
@@ -93,6 +307,7 @@ static void cmd_trng_restart(size_t n_bursts, size_t bytes_per_burst) {
             size_t n = (rem > sizeof(chunk)) ? sizeof(chunk) : rem;
             xorbit_err_t err = rp2350_trng_read_raw(chunk, n);
             if (err != XORBIT_OK) {
+                xorbit_zeroize(chunk, sizeof(chunk));
                 fprintf(stderr, "ERR trng-restart: %d\n", (int)err);
                 return;
             }
@@ -100,6 +315,7 @@ static void cmd_trng_restart(size_t n_bursts, size_t bytes_per_burst) {
             rem -= n;
         }
     }
+    xorbit_zeroize(chunk, sizeof(chunk));
     fflush(stdout);
 }
 
@@ -110,6 +326,7 @@ static void cmd_rng90_raw(size_t total, bool keep_awake) {
         xorbit_err_t err = rng90_get_random_ex(rnd, keep_awake);
         if (err != XORBIT_OK) {
             rng90_sleep();
+            xorbit_zeroize(rnd, sizeof(rnd));
             fprintf(stderr, "ERR rng90-raw: %d\n", (int)err);
             return;
         }
@@ -119,6 +336,7 @@ static void cmd_rng90_raw(size_t total, bool keep_awake) {
         sent += n;
     }
     rng90_sleep();
+    xorbit_zeroize(rnd, sizeof(rnd));
     fflush(stdout);
 }
 
@@ -135,6 +353,10 @@ static void cmd_combined(size_t total) {
         if (err == XORBIT_OK) err = rng90_get_random_ex(rng90_out, true);
         if (err != XORBIT_OK) {
             rng90_sleep();
+            xorbit_zeroize(trng_raw, sizeof(trng_raw));
+            xorbit_zeroize(trng_dig, sizeof(trng_dig));
+            xorbit_zeroize(rng90_out, sizeof(rng90_out));
+            xorbit_zeroize(comb, sizeof(comb));
             fprintf(stderr, "ERR combined: %d\n", (int)err);
             return;
         }
@@ -147,10 +369,15 @@ static void cmd_combined(size_t total) {
         sent += n;
     }
     rng90_sleep();
+    xorbit_zeroize(trng_raw, sizeof(trng_raw));
+    xorbit_zeroize(trng_dig, sizeof(trng_dig));
+    xorbit_zeroize(rng90_out, sizeof(rng90_out));
+    xorbit_zeroize(comb, sizeof(comb));
     fflush(stdout);
 }
 
 int main(void) {
+    capture_boot_wipe_diagnostics();
     stdio_init_all();
     security_init_bench();
     display_init();
@@ -180,6 +407,15 @@ int main(void) {
 
         if (strcmp(line, "selftest") == 0) {
             cmd_selftest();
+        } else if (strcmp(line, "lockdown") == 0) {
+            cmd_lockdown();
+        } else if (strncmp(line, "fault-test ", 11U) == 0) {
+            char kind[24] = {0};
+            char opt[16]  = {0};
+            int parsed = sscanf(line + 11U, "%23s %15s", kind, opt);
+            if (parsed >= 1) {
+                cmd_fault_test(kind, (parsed >= 2) && (strcmp(opt, "reboot") == 0));
+            }
         } else if (strncmp(line, "trng-raw ", 9U) == 0) {
             size_t n = (size_t)strtoul(line + 9U, NULL, 10);
             cmd_trng_raw(n);
@@ -198,7 +434,7 @@ int main(void) {
             size_t n = (size_t)strtoul(line + 9U, NULL, 10);
             cmd_combined(n);
         } else {
-            printf("Commands: selftest | trng-raw <B> | trng-restart <N> <B> | rng90-raw <B> [sleep|awake] | combined <B>\n");
+            printf("Commands: selftest | lockdown | fault-test <mode> [reboot] | trng-raw <B> | trng-restart <N> <B> | rng90-raw <B> [sleep|awake] | combined <B>\n");
         }
     }
 }

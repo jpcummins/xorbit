@@ -60,6 +60,7 @@ xorbit_err_t xorbit_derive_2src(const uint8_t *dice_ascii, size_t dice_len,
     /* Step 2: Dual SHA-256 conditioning & verification */
     report_step(progress_cb, 2U, XORBIT_STEP_RUNNING, user_ctx);
     err = xorbit_trng_condition(trng_raw, sizeof(trng_raw), trng_digest);
+    xorbit_zeroize(trng_raw, sizeof(trng_raw));
     if (err != XORBIT_OK) {
         report_step(progress_cb, 2U, XORBIT_STEP_FAIL, user_ctx);
         goto cleanup;
@@ -71,7 +72,11 @@ xorbit_err_t xorbit_derive_2src(const uint8_t *dice_ascii, size_t dice_len,
     for (size_t i = 0U; i < XORBIT_SHA256_DIGEST_SIZE; i++) {
         final_entropy[i] = (uint8_t)(dice_digest[i] ^ trng_digest[i]);
     }
+    xorbit_zeroize(dice_digest, sizeof(dice_digest));
+    xorbit_zeroize(trng_digest, sizeof(trng_digest));
+
     err = xorbit_bip39_encode_indices(final_entropy, word_indices_out);
+    xorbit_zeroize(final_entropy, sizeof(final_entropy));
     if (err != XORBIT_OK) {
         report_step(progress_cb, 3U, XORBIT_STEP_FAIL, user_ctx);
         goto cleanup;
@@ -141,6 +146,7 @@ xorbit_err_t xorbit_derive_3src(const uint8_t *dice_ascii, size_t dice_len,
     /* Step 3: Dual SHA-256 conditioning & verification */
     report_step(progress_cb, 3U, XORBIT_STEP_RUNNING, user_ctx);
     err = xorbit_trng_condition(trng_raw, sizeof(trng_raw), trng_digest);
+    xorbit_zeroize(trng_raw, sizeof(trng_raw));
     if (err != XORBIT_OK) {
         report_step(progress_cb, 3U, XORBIT_STEP_FAIL, user_ctx);
         goto cleanup;
@@ -152,7 +158,12 @@ xorbit_err_t xorbit_derive_3src(const uint8_t *dice_ascii, size_t dice_len,
     for (size_t i = 0U; i < XORBIT_SHA256_DIGEST_SIZE; i++) {
         final_entropy[i] = (uint8_t)(dice_digest[i] ^ trng_digest[i] ^ rng90_out[i]);
     }
+    xorbit_zeroize(dice_digest, sizeof(dice_digest));
+    xorbit_zeroize(trng_digest, sizeof(trng_digest));
+    xorbit_zeroize(rng90_out, sizeof(rng90_out));
+
     err = xorbit_bip39_encode_indices(final_entropy, word_indices_out);
+    xorbit_zeroize(final_entropy, sizeof(final_entropy));
     if (err != XORBIT_OK) {
         report_step(progress_cb, 4U, XORBIT_STEP_FAIL, user_ctx);
         goto cleanup;
@@ -193,8 +204,8 @@ xorbit_err_t xorbit_derive_dice_only(const uint8_t *dice_ascii, size_t dice_len,
     if (err == XORBIT_OK) {
         err = xorbit_dice_final(&dctx, dice_digest);
     }
+    xorbit_zeroize(&dctx, sizeof(dctx));
     if (err != XORBIT_OK) {
-        xorbit_zeroize(&dctx, sizeof(dctx));
         report_step(progress_cb, 0U, XORBIT_STEP_FAIL, user_ctx);
         goto cleanup;
     }
@@ -212,6 +223,7 @@ xorbit_err_t xorbit_derive_dice_only(const uint8_t *dice_ascii, size_t dice_len,
     /* Step 2: BIP39 24-Word Encode */
     report_step(progress_cb, 2U, XORBIT_STEP_RUNNING, user_ctx);
     err = xorbit_bip39_encode_indices(dice_digest, word_indices_out);
+    xorbit_zeroize(dice_digest, sizeof(dice_digest));
     if (err != XORBIT_OK) {
         report_step(progress_cb, 2U, XORBIT_STEP_FAIL, user_ctx);
         goto cleanup;
@@ -259,6 +271,7 @@ xorbit_err_t xorbit_derive_rng_only(uint32_t consent_token,
     /* Step 1: Dual SHA-256 conditioning & verification */
     report_step(progress_cb, 1U, XORBIT_STEP_RUNNING, user_ctx);
     err = xorbit_trng_condition(trng_raw, sizeof(trng_raw), trng_digest);
+    xorbit_zeroize(trng_raw, sizeof(trng_raw));
     if (err != XORBIT_OK) {
         report_step(progress_cb, 1U, XORBIT_STEP_FAIL, user_ctx);
         goto cleanup;
@@ -268,6 +281,7 @@ xorbit_err_t xorbit_derive_rng_only(uint32_t consent_token,
     /* Step 2: BIP39 24-Word Encode */
     report_step(progress_cb, 2U, XORBIT_STEP_RUNNING, user_ctx);
     err = xorbit_bip39_encode_indices(trng_digest, word_indices_out);
+    xorbit_zeroize(trng_digest, sizeof(trng_digest));
     if (err != XORBIT_OK) {
         report_step(progress_cb, 2U, XORBIT_STEP_FAIL, user_ctx);
         goto cleanup;

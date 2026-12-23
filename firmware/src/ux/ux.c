@@ -594,7 +594,10 @@ static void prepare_quiz(const uint16_t word_indices[XORBIT_BIP39_WORD_COUNT]) {
                 g_quiz_items[q].correct_idx = i;
             }
         }
+        xorbit_zeroize(c, sizeof(c));
+        xorbit_zeroize(&correct_w, sizeof(correct_w));
     }
+    xorbit_zeroize(order, sizeof(order));
 }
 
 static void draw_quiz_question(uint8_t quiz_idx, uint8_t cursor, bool wrong_feedback) {

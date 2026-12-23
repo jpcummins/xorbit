@@ -104,6 +104,9 @@ run_build() {
             )
             cmake --build /tmp/build-pico --target "${TARGETS[@]}"
 
+            echo "==> [Container] Verifying ELF fault-wipe vectors, .secret_bss startup clear, and SRAM W^X..."
+            python3 /src/scripts/verify_elf.py /tmp/build-pico "${TARGETS[@]}"
+
             for tgt in "${TARGETS[@]}"; do
                 cp "/tmp/build-pico/${tgt}.elf" "/out/${tgt}.elf"
                 cp "/tmp/build-pico/${tgt}.uf2" "/out/${tgt}.uf2"

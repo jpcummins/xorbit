@@ -121,6 +121,10 @@ add_compile_options(
 
 pico_sdk_init()
 
+# 3 KB Core 0 stack in 4 KB SCRATCH_Y (0x20081400..0x20082000), leaving 1 KB
+# below __StackBottom for the 32-byte MPU stack guard and HardFault frame.
+add_compile_definitions(PICO_STACK_SIZE=0xC00)
+
 # Pure C auditable entropy core (zero Pico SDK / zero board macros, compiled once)
 add_library(xorbit_entropy STATIC
     ${XORBIT_ENTROPY_SOURCES}
@@ -129,8 +133,8 @@ add_library(xorbit_entropy STATIC
 target_include_directories(xorbit_entropy PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(xorbit_entropy PRIVATE ${XORBIT_WARNING_FLAGS})
 
-# Shared board-agnostic firmware sources (zero XORBIT_BOARD_* macros)
-set(XORBIT_SHARED_SOURCES
+# Shared board-agnostic firmware C sources (zero XORBIT_BOARD_* macros)
+set(XORBIT_SHARED_C_SOURCES
     src/drivers/rng90_i2c.c
     src/drivers/rp2350_trng.c
     src/drivers/rp2350_sha256.c
@@ -138,6 +142,11 @@ set(XORBIT_SHARED_SOURCES
     src/ux/ux_view.c
     src/ux/ux.c
     src/security/harden.c
+)
+
+set(XORBIT_SHARED_SOURCES
+    ${XORBIT_SHARED_C_SOURCES}
+    src/security/panic_wipe.S
 )
 
 # Board-specific display + input drivers (compiled per board profile)
@@ -148,13 +157,16 @@ set(XORBIT_BOARD_DRIVER_SOURCES
 
 # Apply strict warning flags strictly to xorbit-pi sources (not Pico SDK / TinyUSB)
 set(XORBIT_ALL_OWN_SOURCES
-    ${XORBIT_SHARED_SOURCES}
+    ${XORBIT_SHARED_C_SOURCES}
     ${XORBIT_BOARD_DRIVER_SOURCES}
     src/apps/main_release.c
     src/apps/main_bench.c
 )
 set_source_files_properties(${XORBIT_ALL_OWN_SOURCES} PROPERTIES
     COMPILE_OPTIONS "${XORBIT_WARNING_FLAGS}"
+)
+set_source_files_properties(src/security/panic_wipe.S PROPERTIES
+    COMPILE_OPTIONS "-Wall;-Wextra;-Werror"
 )
 
 set(XORBIT_PICO_LIBS
@@ -184,6 +196,7 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
         hardware_spi_headers
         hardware_pwm_headers
         hardware_gpio_headers
+        hardware_resets_headers
         pico_time_headers
         pico_stdlib_headers
     )
@@ -200,7 +213,10 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
     )
     target_link_libraries(${REL_TGT} PRIVATE xorbit_entropy ${XORBIT_PICO_LIBS})
     pico_set_linker_script(${REL_TGT} "${XORBIT_LINKER_SCRIPT}")
-    target_link_options(${REL_TGT} PRIVATE "-Wl,--build-id=none")
+    target_link_options(${REL_TGT} PRIVATE
+        "-Wl,--build-id=none"
+        "-Wl,--wrap=__stack_chk_fail"
+    )
     pico_set_program_name(${REL_TGT} "xorbit-pi-release-${BOARD_SUFFIX}")
     pico_set_program_version(${REL_TGT} "${XORBIT_FIRMWARE_VERSION}")
     pico_enable_stdio_usb(${REL_TGT} 0)
@@ -217,9 +233,16 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
     target_compile_definitions(${BENCH_TGT} PRIVATE
         XORBIT_FIRMWARE_VERSION="${XORBIT_FIRMWARE_VERSION}"
     )
-    target_link_libraries(${BENCH_TGT} PRIVATE xorbit_entropy ${XORBIT_PICO_LIBS})
+    target_link_libraries(${BENCH_TGT} PRIVATE
+        xorbit_entropy
+        ${XORBIT_PICO_LIBS}
+        hardware_watchdog
+    )
     pico_set_linker_script(${BENCH_TGT} "${XORBIT_LINKER_SCRIPT}")
-    target_link_options(${BENCH_TGT} PRIVATE "-Wl,--build-id=none")
+    target_link_options(${BENCH_TGT} PRIVATE
+        "-Wl,--build-id=none"
+        "-Wl,--wrap=__stack_chk_fail"
+    )
     pico_set_program_name(${BENCH_TGT} "xorbit-pi-bench-${BOARD_SUFFIX}")
     pico_set_program_version(${BENCH_TGT} "${XORBIT_FIRMWARE_VERSION}")
     pico_enable_stdio_usb(${BENCH_TGT} 1)

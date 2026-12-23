@@ -50,6 +50,12 @@ void        display_set_profile(uint8_t profile_idx);
  * 0x0000 to eliminate display controller remanence. */
 void display_wipe_gram(void);
 
+/* Fault-safe, bounded-timeout display wipe called from panic_wipe.S after SRAM
+ * and crypto registers have already been zeroized. Shuts off backlight, sweeps
+ * controller GRAM with 0x0000 if SPI is active (never spinning unboundedly),
+ * issues DISPOFF/SLPIN, and asserts panel hardware reset. */
+void display_fault_wipe(void);
+
 #ifdef __cplusplus
 }
 #endif

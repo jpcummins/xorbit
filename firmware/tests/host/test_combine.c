@@ -293,10 +293,74 @@ static void test_fail_closed_fault_injection(void) {
     xorbit_sha256_set_hw_backend(NULL);
 }
 
+static int g_hw_sha_call_idx  = 0;
+static int g_hw_sha_fail_call = 0;
+
+static xorbit_err_t mock_hw_sha256_corrupt_nth(const uint8_t *data, size_t len,
+                                               uint8_t out[XORBIT_SHA256_DIGEST_SIZE]) {
+    g_hw_sha_call_idx++;
+    xorbit_sha256_sw_oneshot(data, len, out);
+    if (g_hw_sha_call_idx == g_hw_sha_fail_call) {
+        out[15] ^= 0x80U;
+    }
+    return XORBIT_OK;
+}
+
+static void test_late_stage_sha256_fault_wipes_outputs(void) {
+    /* Inject a Dual SHA-256 mismatch at EVERY stage of each mode (including
+     * the final BIP-39 checksum hash after final_entropy has been mixed) and
+     * confirm fail-closed abort + zeroized output indices. */
+    uint8_t dice[100];
+    memset(dice, '3', sizeof(dice));
+    uint16_t out[XORBIT_BIP39_WORD_COUNT];
+    uint16_t zeros[XORBIT_BIP39_WORD_COUNT] = {0};
+
+    g_trng_ret  = XORBIT_OK;
+    g_rng90_ret = XORBIT_OK;
+    xorbit_sha256_set_hw_backend(mock_hw_sha256_corrupt_nth);
+
+    /* 2-src & 3-src perform 3 verified hashes: [1] dice, [2] trng_mix, [3] bip39 checksum */
+    for (int target = 1; target <= 3; target++) {
+        g_hw_sha_call_idx  = 0;
+        g_hw_sha_fail_call = target;
+        memset(out, 0xCC, sizeof(out));
+        CHECK(xorbit_derive_2src(dice, sizeof(dice), mock_trng_read, out, NULL, NULL)
+              == XORBIT_ERR_SHA256_MISMATCH, "2-src late-stage SHA-256 mismatch aborts");
+        CHECK(memcmp(out, zeros, sizeof(out)) == 0, "2-src late-stage SHA-256 mismatch wipes out");
+
+        g_hw_sha_call_idx  = 0;
+        g_hw_sha_fail_call = target;
+        memset(out, 0xCC, sizeof(out));
+        CHECK(xorbit_derive_3src(dice, sizeof(dice), mock_trng_read, mock_rng90_read, out, NULL, NULL)
+              == XORBIT_ERR_SHA256_MISMATCH, "3-src late-stage SHA-256 mismatch aborts");
+        CHECK(memcmp(out, zeros, sizeof(out)) == 0, "3-src late-stage SHA-256 mismatch wipes out");
+    }
+
+    /* dice-only & rng-only perform 2 verified hashes: [1] source verify, [2] bip39 checksum */
+    for (int target = 1; target <= 2; target++) {
+        g_hw_sha_call_idx  = 0;
+        g_hw_sha_fail_call = target;
+        memset(out, 0xCC, sizeof(out));
+        CHECK(xorbit_derive_dice_only(dice, sizeof(dice), out, NULL, NULL)
+              == XORBIT_ERR_SHA256_MISMATCH, "dice-only late-stage SHA-256 mismatch aborts");
+        CHECK(memcmp(out, zeros, sizeof(out)) == 0, "dice-only late-stage SHA-256 mismatch wipes out");
+
+        g_hw_sha_call_idx  = 0;
+        g_hw_sha_fail_call = target;
+        memset(out, 0xCC, sizeof(out));
+        CHECK(xorbit_derive_rng_only(XORBIT_RNG_ONLY_CONSENT_TOKEN, mock_trng_read, out, NULL, NULL)
+              == XORBIT_ERR_SHA256_MISMATCH, "rng-only late-stage SHA-256 mismatch aborts");
+        CHECK(memcmp(out, zeros, sizeof(out)) == 0, "rng-only late-stage SHA-256 mismatch wipes out");
+    }
+
+    xorbit_sha256_set_hw_backend(NULL);
+}
+
 int main(void) {
     test_trng_conditioning_domain_tag();
     test_all_four_modes_exact_math();
     test_fail_closed_fault_injection();
+    test_late_stage_sha256_fault_wipes_outputs();
 
     if (g_failures != 0) {
         fprintf(stderr, "test_combine: %d failure(s)\n", g_failures);

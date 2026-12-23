@@ -6,10 +6,12 @@
  *   1. Strict W^X: ALL executable code (.text*, .time_critical*, libgcc/libc)
  *      remains in XIP Flash (RX). Zero code executes from SRAM so the Cortex-M33
  *      MPU can safely mark all of SRAM (0x20000000..0x20081FFF) as XN (RW only).
- *   2. Dedicated .secret_bss (NOLOAD) section in SRAM exported via
- *      __secret_bss_start__ / __secret_bss_end__ so harden.c unconditionally
- *      zeroizes all sensitive buffers (dice rolls, BIP39 indices, quiz state,
- *      and ST7789 framebuffer) on completion or fault.
+ *   2. Dedicated .secret_bss (NOLOAD) section in SRAM included within
+ *      __bss_start__..__bss_end__ (so crt0.S zeroes it on every cold/warm
+ *      reset) and exported via __secret_bss_start__ / __secret_bss_end__ so
+ *      panic_wipe.S and harden.c unconditionally zeroize all sensitive buffers
+ *      (dice rolls, BIP39 indices, quiz state, and ST7789 framebuffer) on
+ *      startup, completion, or any CPU fault.
  */
 
 MEMORY
@@ -172,10 +174,11 @@ SECTIONS
         PROVIDE(__global_pointer$ = . + 2K);
         *(.sbss*)
         . = ALIGN(4);
-        __bss_end__ = .;
+        __std_bss_end__ = .;
     } > RAM
 
-    /* Dedicated secret buffer region wiped unconditionally by harden.c */
+    /* Dedicated secret buffer region cleared by crt0.S at startup (via
+     * __bss_end__) and wiped unconditionally by panic_wipe.S / harden.c. */
     .secret_bss (NOLOAD) : {
         . = ALIGN(4);
         __secret_bss_start__ = .;
@@ -183,6 +186,7 @@ SECTIONS
         *(.secret_bss.*)
         . = ALIGN(4);
         __secret_bss_end__ = .;
+        __bss_end__ = .;
     } > RAM
 
     .heap (NOLOAD):
@@ -239,6 +243,10 @@ SECTIONS
     PROVIDE (__llvm_libc_heap_limit = __HeapLimit);
 
     ASSERT(__StackLimit >= __HeapLimit, "region RAM overflowed")
+    ASSERT((__bss_end__ - __bss_start__) % 4 == 0, "BSS range must be 4-byte aligned for crt0.S")
+    ASSERT((__secret_bss_end__ - __secret_bss_start__) % 4 == 0, ".secret_bss must be 4-byte aligned")
+    ASSERT(__StackBottom >= __scratch_y_end__ + 64, "SCRATCH_Y stack guard headroom overflowed")
+    ASSERT((__StackBottom % 32) == 0, "__StackBottom must be 32-byte aligned for PMSAv8 MPU stack guard")
     ASSERT(__binary_info_header_end - __logical_binary_start <= 1024, "Binary info must be in first 1024 bytes of the binary")
     ASSERT(__embedded_block_end - __logical_binary_start <= 4096, "Embedded block must be in first 4096 bytes of the binary")
 }
