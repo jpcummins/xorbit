@@ -65,14 +65,18 @@ ctest --test-dir build-host --output-on-failure
     (`0x20000000..0x20081FFF` marked `XN`, plus hardware `MSPLIM` trapping)
     with all executable code kept in Flash.
   - RP2350 hardware Glitch Detector armed and locked at boot.
+  - Per-boot `-fstack-protector-strong` stack canary (`__stack_chk_guard`)
+    seeded from the RP2350 hardware TRNG with NUL low byte (eliminating newlib's
+    static `0xff0a0000` `__stack_chk_init` and `_malloc_r`/`_raise_r` bloat).
   - Dual HW+SW SHA-256 cross-checking on every digest.
   - Dedicated `.secret_bss` linker section included in `__bss_start__..__bss_end__`
     (cleared by `crt0.S` and early startup preinit alongside unused stack SRAM)
-    and wiped unconditionally on completion or any CPU fault (`NMI`,
-    `HardFault`, `MemManage`, `BusFault`, `UsageFault`, `SecureFault`, `_exit`,
-    stack-protector trap) by stackless assembly (`src/security/panic_wipe.S`),
-    together with Core 0 stack SRAM, hardware `SHA-256`/`TRNG`/`I2C0` registers,
-    ST7789 display GRAM, and CPU/FPU registers before halting in `WFI`.
+    and wiped unconditionally on completion or any CPU fault/abort (`NMI`,
+    `HardFault`, `MemManage`, `BusFault`, `UsageFault`, `SecureFault`,
+    `__wrap_panic`, `__stack_chk_fail`, `abort`, `_exit`) by stackless assembly
+    (`src/security/panic_wipe.S`), together with Core 0 stack SRAM, hardware
+    `SHA-256`/`TRNG`/`I2C0` registers, ST7789 display GRAM, and CPU/FPU
+    registers before halting in `WFI`.
 - [`src/apps/`](src/apps/) — `main_release.c` (production) and `main_bench.c`
   (USB CDC serial `selftest`, `lockdown`, `fault-test`, and raw entropy
   streaming CLI).

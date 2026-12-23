@@ -7,7 +7,7 @@
  * verification, provisioning checks, and statistical entropy capture:
  *   selftest
  *   lockdown
- *   fault-test <warm-reset|nmi|hardfault|usagefault|memmanage|stack-guard|stack-overflow|busfault|panic> [reboot]
+ *   fault-test <warm-reset|nmi|hardfault|usagefault|memmanage|stack-guard|stack-overflow|busfault|panic|stack-canary> [reboot]
  *   trng-raw <bytes>
  *   trng-restart <N> <B>
  *   rng90-raw <bytes> [sleep|awake]
@@ -110,6 +110,8 @@ static void cmd_lockdown(void) {
            (unsigned long)st.mpu_ctrl,
            st.mpu_wx_armed ? 1U : 0U,
            st.stack_guard_armed ? 1U : 0U);
+    printf("Stack Canary: %s (RP2350 TRNG-seeded, NUL low byte)\n",
+           st.stack_canary_armed ? "PASS" : "FAIL");
     print_lockdown_report(&st);
     printf("=== STATUS DONE ===\n");
 }
@@ -132,6 +134,8 @@ static void cmd_selftest(void) {
            (st.mpu_wx_armed && st.stack_guard_armed) ? "PASS" : "FAIL",
            (unsigned long)st.stack_guard_base,
            (unsigned long)st.msplim);
+    printf("Stack Canary: %s (RP2350 TRNG-seeded, NUL low byte)\n",
+           st.stack_canary_armed ? "PASS" : "FAIL");
     print_lockdown_report(&st);
 
     /* 1. Dual HW+SW SHA-256 test ("abc") */
@@ -171,6 +175,19 @@ static void cmd_selftest(void) {
     printf("Input Mask  : 0x%02X\n", (unsigned)input_read_raw_mask());
     printf("=== SELFTEST DONE ===\n");
     xorbit_zeroize(trng_raw, sizeof(trng_raw));
+}
+
+static void __attribute__((noinline)) trigger_stack_canary_fault(void) {
+    extern uintptr_t __stack_chk_guard;
+    volatile uint8_t guarded_buf[16];
+    for (size_t i = 0U; i < sizeof(guarded_buf); i++) {
+        guarded_buf[i] = (uint8_t)(0x30U + i);
+    }
+    /* Flip upper bits of __stack_chk_guard so this function's compiler-emitted
+     * -fstack-protector-strong epilogue mismatches its saved stack canary and
+     * branches directly through __stack_chk_fail -> panic_wipe.S. */
+    *(volatile uintptr_t *)&__stack_chk_guard ^= (uintptr_t)0xA5A5A500U;
+    __asm__ __volatile__("" : : "r"(&guarded_buf[0]) : "memory");
 }
 
 static void cmd_fault_test(const char *kind, bool auto_reboot) {
@@ -259,6 +276,8 @@ static void cmd_fault_test(const char *kind, bool auto_reboot) {
         __isb();
     } else if (strcmp(kind, "panic") == 0) {
         panic("bench fault-test");
+    } else if (strcmp(kind, "stack-canary") == 0) {
+        trigger_stack_canary_fault();
     } else {
         if (auto_reboot) {
             watchdog_disable();
@@ -267,7 +286,7 @@ static void cmd_fault_test(const char *kind, bool auto_reboot) {
         rp2350_sha256_hw_wipe();
         xorbit_zeroize((void *)(uintptr_t)&g_bench_secret_canary[0], sizeof(g_bench_secret_canary));
         xorbit_zeroize((void *)(uintptr_t)&stack_sentinel[0], sizeof(stack_sentinel));
-        printf("Unknown fault-test mode '%s'. Expected: warm-reset | nmi | hardfault | usagefault | memmanage | stack-guard | stack-overflow | busfault | panic\n",
+        printf("Unknown fault-test mode '%s'. Expected: warm-reset | nmi | hardfault | usagefault | memmanage | stack-guard | stack-overflow | busfault | panic | stack-canary\n",
                kind);
         return;
     }

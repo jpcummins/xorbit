@@ -5,6 +5,7 @@
 #include "harden.h"
 #include "drivers/display.h"
 #include "drivers/rp2350_sha256.h"
+#include "drivers/rp2350_trng.h"
 #include "entropy/xorbit_entropy.h"
 #include "ux/ux_interface.h"
 
@@ -31,6 +32,34 @@
     M33_SHCSR_BUSFAULTENA_BITS  | \
     M33_SHCSR_USGFAULTENA_BITS  | \
     M33_SHCSR_SECUREFAULTENA_BITS )
+
+#if defined(__GNUC__)
+#define XORBIT_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
+#else
+#define XORBIT_NO_STACK_PROTECTOR
+#endif
+
+/* Non-zero compile-time sentinel with NUL low byte used only during early
+ * clock/reset bring-up before xorbit_seed_stack_canary() replaces it with
+ * 24 bits of fresh RP2350 hardware TRNG entropy + NUL terminator byte.
+ * Defining __stack_chk_guard (here) and __stack_chk_fail (in panic_wipe.S)
+ * directly prevents newlib's stack_protector.o (__stack_chk_init setting the
+ * deterministic 0xff0a0000 constant and _malloc_r/_raise_r abort chain) from
+ * ever being linked. */
+#define XORBIT_STACK_CANARY_INIT_SENTINEL ((uintptr_t)0x595E9F00U)
+#define XORBIT_NEWLIB_STATIC_CANARY       ((uintptr_t)0xFF0A0000U)
+
+uintptr_t __stack_chk_guard = XORBIT_STACK_CANARY_INIT_SENTINEL;
+static bool g_stack_canary_seeded = false;
+
+static bool stack_canary_is_valid(void) {
+    uintptr_t g = *(const volatile uintptr_t *)&__stack_chk_guard;
+    return g_stack_canary_seeded &&
+           (g != 0U) &&
+           ((g & 0xFFU) == 0U) &&
+           (g != XORBIT_STACK_CANARY_INIT_SENTINEL) &&
+           (g != XORBIT_NEWLIB_STATIC_CANARY);
+}
 
 /* Linker symbols defined by linker/xorbit_memmap.ld */
 extern uint8_t __secret_bss_start__[] __attribute__((weak));
@@ -165,7 +194,52 @@ static void xorbit_early_security_init(void) {
 }
 PICO_RUNTIME_INIT_FUNC(xorbit_early_security_init, PICO_RUNTIME_INIT_EARLIEST);
 
+/* Constructor hook executed at the end of runtime_init() after clocks, timers,
+ * and coprocessors are up and immediately before crt0.S enters main().
+ * Running here ensures zero stack-protected frames are active when
+ * __stack_chk_guard is updated and that main()'s own prologue loads the fresh
+ * TRNG-seeded canary. */
+static void __attribute__((constructor, used)) XORBIT_NO_STACK_PROTECTOR
+xorbit_seed_stack_canary(void) {
+    uint32_t rnd   = 0U;
+    uint32_t guard = 0U;
+
+    for (uint32_t attempt = 0U; attempt < 8U; attempt++) {
+        if (rp2350_trng_read_u32(&rnd) != XORBIT_OK) {
+            xorbit_fault_wipe_and_halt();
+        }
+        /* Keep byte 0 == 0x00 (terminator byte at lowest stack address on
+         * little-endian Cortex-M33) with 24 random non-zero upper bits. */
+        guard = rnd & 0xFFFFFF00U;
+        if (guard != 0U &&
+            (uintptr_t)guard != XORBIT_STACK_CANARY_INIT_SENTINEL &&
+            (uintptr_t)guard != XORBIT_NEWLIB_STATIC_CANARY) {
+            break;
+        }
+        guard = 0U;
+    }
+
+    xorbit_zeroize(&rnd, sizeof(rnd));
+    reset_block(RESETS_RESET_TRNG_BITS);
+
+    if (guard == 0U) {
+        xorbit_fault_wipe_and_halt();
+    }
+
+    *(volatile uintptr_t *)&__stack_chk_guard = (uintptr_t)guard;
+    g_stack_canary_seeded = true;
+    guard = 0U;
+    __asm__ __volatile__("" : "+r"(guard) : : "memory");
+    __dsb();
+    __isb();
+}
+
 void security_init_release(void) {
+    /* 0. Fail closed if per-boot TRNG stack canary seeding was skipped/corrupted */
+    if (!stack_canary_is_valid()) {
+        xorbit_fault_wipe_and_halt();
+    }
+
     /* 1. Hold USB and JTAG controllers permanently in hardware reset */
     reset_block(RESETS_RESET_USBCTRL_BITS | RESETS_RESET_JTAG_BITS);
 
@@ -185,8 +259,12 @@ void security_init_release(void) {
 }
 
 void security_init_bench(void) {
-    /* Enforce identical fault handlers, MSPLIM, MPU SRAM W^X + Stack Guard, and
-     * Dual HW+SW SHA-256 backend on bench builds while leaving USB CDC & SWD open. */
+    /* Enforce identical TRNG stack canary check, fault handlers, MSPLIM,
+     * MPU SRAM W^X + Stack Guard, and Dual HW+SW SHA-256 backend on bench
+     * builds while leaving USB CDC & SWD open. */
+    if (!stack_canary_is_valid()) {
+        xorbit_fault_wipe_and_halt();
+    }
     configure_fault_handlers();
     configure_mpu_wx();
     rp2350_sha256_hw_wipe();
@@ -254,6 +332,7 @@ void security_read_status(xorbit_security_status_t *out) {
                              ((r1_b & M33_MPU_RBAR_XN_BITS) != 0U) &&
                              (((r1_b & M33_MPU_RBAR_AP_BITS) >> M33_MPU_RBAR_AP_LSB) == 2U) &&
                              ((r1_l & M33_MPU_RLAR_EN_BITS) != 0U);
+    out->stack_canary_armed = stack_canary_is_valid();
 
     out->debugger_halting_enabled  = ((m33_hw->dhcsr & M33_DHCSR_C_DEBUGEN_BITS) != 0U);
     out->otp_secure_boot           = ((out->otp_critical & OTP_CRITICAL_SECURE_BOOT_ENABLE_BITS) != 0U);

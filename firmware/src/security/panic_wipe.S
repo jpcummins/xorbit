@@ -5,7 +5,8 @@
  * Stackless Thumb-2 assembly fault and halt handler residing in XIP Flash (.text).
  * Replaces Pico SDK's weak `bkpt #0` stubs (isr_nmi, isr_hardfault, isr_invalid
  * covering MemManage/BusFault/UsageFault/SecureFault/DebugMonitor, isr_svcall,
- * isr_pendsv, isr_systick, and _exit) as well as __wrap___stack_chk_fail.
+ * isr_pendsv, isr_systick, hard_assertion_failure, _exit) as well as __wrap_panic,
+ * __stack_chk_fail, abort, and software divide-by-zero (__aeabi_idiv0/__aeabi_ldiv0).
  *
  * Sequence on any fault or panic:
  *   1. Mask all interrupts/faults (PRIMASK=1, FAULTMASK=1), capture fault MSP,
@@ -41,12 +42,18 @@ regular_func isr_memmanage
 regular_func isr_busfault
 regular_func isr_usagefault
 regular_func isr_securefault
+regular_func isr_debugmonitor
 regular_func isr_invalid
 regular_func isr_svcall
 regular_func isr_pendsv
 regular_func isr_systick
-regular_func __wrap___stack_chk_fail
+regular_func __wrap_panic
+regular_func hard_assertion_failure
+regular_func __stack_chk_fail
+regular_func abort
 regular_func _exit
+regular_func __aeabi_idiv0
+regular_func __aeabi_ldiv0
 regular_func panic_wipe_and_halt
 regular_func xorbit_fault_wipe_and_halt
     cpsid   if
@@ -205,9 +212,12 @@ regular_func xorbit_sram_regs_wipe_and_halt
     b       .Lrewipe_stack_loop
 
 .Lfinal_reg_scrub:
-    /* 10. Scrub all CPU general-purpose, link, PSP, and APSR registers, then
-     *     halt in an infinite WFI loop until physical power-cycle. */
+    /* 10. Zeroize per-boot stack-protector canary in .data, scrub all CPU
+     *     general-purpose, link, PSP, and APSR registers, then halt in an
+     *     infinite WFI loop until physical power-cycle. */
     movs    r0, #0
+    ldr     r1, =__stack_chk_guard
+    str     r0, [r1]
     msr     psp, r0
     msr     apsr_nzcvq, r0
     mov     r1, r0

@@ -215,7 +215,7 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
     pico_set_linker_script(${REL_TGT} "${XORBIT_LINKER_SCRIPT}")
     target_link_options(${REL_TGT} PRIVATE
         "-Wl,--build-id=none"
-        "-Wl,--wrap=__stack_chk_fail"
+        "-Wl,--wrap=panic"
     )
     pico_set_program_name(${REL_TGT} "xorbit-pi-release-${BOARD_SUFFIX}")
     pico_set_program_version(${REL_TGT} "${XORBIT_FIRMWARE_VERSION}")
@@ -241,7 +241,7 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
     pico_set_linker_script(${BENCH_TGT} "${XORBIT_LINKER_SCRIPT}")
     target_link_options(${BENCH_TGT} PRIVATE
         "-Wl,--build-id=none"
-        "-Wl,--wrap=__stack_chk_fail"
+        "-Wl,--wrap=panic"
     )
     pico_set_program_name(${BENCH_TGT} "xorbit-pi-bench-${BOARD_SUFFIX}")
     pico_set_program_version(${BENCH_TGT} "${XORBIT_FIRMWARE_VERSION}")

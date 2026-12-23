@@ -5,13 +5,20 @@
 # Verifies on every built RP2350 target (.elf + .bin):
 #   1. .secret_bss is 4-byte aligned and covered by crt0.S [__bss_start__, __bss_end__)
 #      so startup deterministically clears .secret_bss on every reset.
-#   2. All Cortex-M33 fault/system exception symbols and abort hooks resolve to
-#      strong xorbit_fault_wipe_and_halt in XIP Flash (.text), and Flash vector
-#      table slots [2..15] point to (xorbit_fault_wipe_and_halt | 1).
-#   3. Zero executable CODE sections reside in SRAM (0x20000000..0x20081FFF),
+#   2. All Cortex-M33 fault/system exception symbols and abort hooks (__wrap_panic,
+#      __stack_chk_fail, hard_assertion_failure, abort, _exit, __aeabi_idiv0/ldiv0)
+#      resolve to strong xorbit_fault_wipe_and_halt in XIP Flash (.text), and Flash
+#      vector table slots [2..15] point to (xorbit_fault_wipe_and_halt | 1).
+#   3. __stack_chk_guard is owned by xorbit (.data) while newlib's static-canary
+#      __stack_chk_init (0xff0a0000) and stock Pico SDK panic() are absent, and
+#      release targets exclude newlib dlmalloc/signal bloat (_malloc_r, _raise_r).
+#   4. display_fault_wipe avoids CP0 coprocessor instructions (mcrr/mrrc) and
+#      xorbit_seed_stack_canary runs without stack-protector self-checks.
+#   5. Zero executable CODE sections reside in SRAM (0x20000000..0x20081FFF),
 #      preserving strict SRAM W^X.
 
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -23,14 +30,45 @@ REQUIRED_FAULT_SYMS = (
     "isr_busfault",
     "isr_usagefault",
     "isr_securefault",
+    "isr_debugmonitor",
     "isr_invalid",
     "isr_svcall",
     "isr_pendsv",
     "isr_systick",
+    "__wrap_panic",
+    "hard_assertion_failure",
+    "__stack_chk_fail",
+    "abort",
     "_exit",
-    "__wrap___stack_chk_fail",
+    "__aeabi_idiv0",
+    "__aeabi_ldiv0",
     "panic_wipe_and_halt",
 )
+
+FORBIDDEN_ALL_SYMS = (
+    "__stack_chk_init",
+    "panic",
+)
+
+FORBIDDEN_RELEASE_SYMS = (
+    "_malloc_r",
+    "_free_r",
+    "_realloc_r",
+    "_calloc_r",
+    "_raise_r",
+    "raise",
+    "signal",
+    "_signal_r",
+)
+
+
+def extract_func_disasm(disasm: str, func_name: str) -> str:
+    m = re.search(
+        rf"^[0-9a-fA-F]+ <{re.escape(func_name)}>:\n(.*?)(?:\n\n|\Z)",
+        disasm,
+        re.MULTILINE | re.DOTALL,
+    )
+    return m.group(1) if m else ""
 
 
 def verify_target(build_dir: str, tgt: str) -> None:
@@ -76,6 +114,47 @@ def verify_target(build_dir: str, tgt: str) -> None:
                 f"{tgt}: {sym} resolved to {types.get(sym)} 0x{syms.get(sym, 0):08x}, "
                 f"expected T 0x{wipe_addr:08x}"
             )
+
+    for sym in FORBIDDEN_ALL_SYMS:
+        if sym in syms:
+            raise SystemExit(
+                f"{tgt}: forbidden symbol {sym} present at 0x{syms[sym]:08x} "
+                f"(type {types.get(sym)})"
+            )
+
+    if "_release_" in tgt:
+        for sym in FORBIDDEN_RELEASE_SYMS:
+            if sym in syms:
+                raise SystemExit(
+                    f"{tgt}: forbidden release bloat symbol {sym} present at 0x{syms[sym]:08x}"
+                )
+
+    if types.get("__stack_chk_guard") != "D":
+        raise SystemExit(
+            f"{tgt}: __stack_chk_guard has type {types.get('__stack_chk_guard')}, expected D (.data)"
+        )
+    if "xorbit_seed_stack_canary" not in syms:
+        raise SystemExit(f"{tgt}: missing xorbit_seed_stack_canary constructor")
+
+    disasm = subprocess.check_output(["arm-none-eabi-objdump", "-d", elf], text=True)
+    fault_wipe_blocks = re.findall(
+        r"^[0-9a-fA-F]+ <(display_fault_wipe|fault_[^>]+)>:\n(.*?)(?:\n\n|\Z)",
+        disasm,
+        re.MULTILINE | re.DOTALL,
+    )
+    if not any(name == "display_fault_wipe" for name, _ in fault_wipe_blocks):
+        raise SystemExit(f"{tgt}: missing display_fault_wipe in disassembly")
+    for fn_name, fn_body in fault_wipe_blocks:
+        if re.search(r"\b(mcrr|mrrc|cdp|mcr|mrc)\b", fn_body):
+            raise SystemExit(f"{tgt}: {fn_name} contains coprocessor instruction")
+        if "__stack_chk_fail" in fn_body:
+            raise SystemExit(f"{tgt}: {fn_name} must be no_stack_protector")
+
+    seed_asm = extract_func_disasm(disasm, "xorbit_seed_stack_canary")
+    if not seed_asm:
+        raise SystemExit(f"{tgt}: missing xorbit_seed_stack_canary in disassembly")
+    if "__stack_chk_fail" in seed_asm:
+        raise SystemExit(f"{tgt}: xorbit_seed_stack_canary must be no_stack_protector")
 
     with open(bin_path, "rb") as f:
         vec_bytes = f.read(16 * 4)

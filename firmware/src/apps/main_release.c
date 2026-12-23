@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: BSD-3-Clause
  *
  * Lifecycle:
- *   0. Early startup (crt0.S + xorbit_early_security_init): clears .secret_bss
- *      and unused stack SRAM, arms Cortex-M33 fault-wipe vectors (panic_wipe.S),
- *      MSPLIM, and MPU SRAM W^X + 32-byte Stack Guard.
+ *   0. Early startup (crt0.S + xorbit_early_security_init + xorbit_seed_stack_canary):
+ *      clears .secret_bss and unused stack SRAM, arms Cortex-M33 fault-wipe
+ *      vectors (panic_wipe.S), MSPLIM, and MPU SRAM W^X + 32-byte Stack Guard,
+ *      and seeds -fstack-protector-strong __stack_chk_guard from RP2350 TRNG.
  *   1. security_init_release() (USB & JTAG held in reset, OTP_DEBUGEN locked,
  *      MPU W^X + Stack Guard, Glitch Detector armed & locked, HW SHA-256)
  *   2. Initialize ST7789 display, 5-way joystick + A/B buttons, and I2C0

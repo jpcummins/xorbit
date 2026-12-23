@@ -39,6 +39,7 @@ and stackless assembly fault-wipe routine (`src/security/panic_wipe.S`).
    - `Secret BSS  : PASS (<N> bytes zeroed at boot)`
    - `Fault Traps : PASS (NMI/HF/MM/BF/UF/SF -> panic_wipe.S, SHCSR=0x000F0000)`
    - `MPU W^X+Grd : PASS (SRAM XN + 32B RO guard @ 0x200813E0, MSPLIM=0x20081400)`
+   - `Stack Canary: PASS (RP2350 TRNG-seeded, NUL low byte)`
    - `OTP Lockdown: DEV_UNLOCKED` (expected on an unprovisioned dev Pico 2)
    - `Dual SHA-256: PASS` and `RP2350 TRNG : PASS` (plus `RNG90` on 3-board units)
 
@@ -64,9 +65,9 @@ On RP2350, SRAM retains its contents across warm resets. Verify that startup
 
 ### 1.3 Exercise every CPU fault & abort path on hardware
 
-`pico-bench` exposes eight hardware fault triggers that seed non-zero sentinels
+`pico-bench` exposes nine hardware fault triggers that seed non-zero sentinels
 into `.secret_bss`, the Core 0 stack (`SCRATCH_Y`), and the RP2350 hardware
-SHA-256 `WDATA` register before firing the real hardware exception:
+SHA-256 `WDATA` register before firing the real hardware exception or trap:
 
 | Command | Fault Exercised |
 |---|---|
@@ -77,7 +78,8 @@ SHA-256 `WDATA` register before firing the real hardware exception:
 | `fault-test stack-guard` | Write into 32-byte MPU RO guard `[0x200813E0..0x200813FF]` (`MemManage.DACCVIOL`) |
 | `fault-test stack-overflow` | `SP < MSPLIM` push (`UsageFault.STKOF` -> `HardFault` with `STKOFHFNMIGN=1`) |
 | `fault-test busfault` | Pended BusFault (`SHCSR.BUSFAULTPENDED` -> `BusFault`) |
-| `fault-test panic` | SDK `panic()` -> `_exit()` -> `panic_wipe.S` |
+| `fault-test panic` | SDK `panic()` -> `__wrap_panic` -> `panic_wipe.S` |
+| `fault-test stack-canary` | `-fstack-protector-strong` canary mismatch -> `__stack_chk_fail` -> `panic_wipe.S` |
 
 #### Option A — USB-only functional verification (no SWD probe required)
 
@@ -92,6 +94,7 @@ fault-test stack-guard reboot
 fault-test stack-overflow reboot
 fault-test busfault reboot
 fault-test panic reboot
+fault-test stack-canary reboot
 ```
 
 For every mode, verify:

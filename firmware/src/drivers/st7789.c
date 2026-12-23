@@ -12,10 +12,15 @@
 
 #include "hardware/gpio.h"
 #include "hardware/pwm.h"
+#include "hardware/regs/io_bank0.h"
+#include "hardware/regs/pads_bank0.h"
 #include "hardware/regs/resets.h"
 #include "hardware/regs/spi.h"
 #include "hardware/spi.h"
+#include "hardware/structs/io_bank0.h"
+#include "hardware/structs/pads_bank0.h"
 #include "hardware/structs/resets.h"
+#include "hardware/structs/sio.h"
 #include "hardware/structs/spi.h"
 #include "pico/time.h"
 #include <string.h>
@@ -344,7 +349,42 @@ void display_wipe_gram(void) {
 
 #define FAULT_SPI_MAX_POLLS 4096U
 
-static bool fault_spi_wait_idle(spi_hw_t *hw) {
+#if defined(__GNUC__)
+#define FAULT_NO_STACK_PROTECTOR __attribute__((no_stack_protector))
+#else
+#define FAULT_NO_STACK_PROTECTOR
+#endif
+
+/* Direct MMIO SIO helpers for fault-time GPIO control: avoids RP2350 CP0
+ * coprocessor instructions (mcrr) so display_fault_wipe() never triggers a
+ * secondary NOCP fault if CPACR.CP0 is disabled during an early/glitched trap. */
+static inline FAULT_NO_STACK_PROTECTOR void fault_sio_drive_low(uint32_t pin) {
+    uint32_t mask = 1UL << pin;
+    sio_hw->gpio_clr    = mask;
+    sio_hw->gpio_oe_set = mask;
+    hw_clear_bits(&pads_bank0_hw->io[pin],
+                  PADS_BANK0_GPIO0_ISO_BITS | PADS_BANK0_GPIO0_OD_BITS);
+    io_bank0_hw->io[pin].ctrl = GPIO_FUNC_SIO;
+    sio_hw->gpio_clr    = mask;
+}
+
+static inline FAULT_NO_STACK_PROTECTOR void fault_cs_low(void) {
+    sio_hw->gpio_clr = 1UL << DISPLAY_PIN_CS;
+}
+
+static inline FAULT_NO_STACK_PROTECTOR void fault_cs_high(void) {
+    sio_hw->gpio_set = 1UL << DISPLAY_PIN_CS;
+}
+
+static inline FAULT_NO_STACK_PROTECTOR void fault_dc_cmd(void) {
+    sio_hw->gpio_clr = 1UL << DISPLAY_PIN_DC;
+}
+
+static inline FAULT_NO_STACK_PROTECTOR void fault_dc_data(void) {
+    sio_hw->gpio_set = 1UL << DISPLAY_PIN_DC;
+}
+
+static FAULT_NO_STACK_PROTECTOR bool fault_spi_wait_idle(spi_hw_t *hw) {
     for (uint32_t p = 0U; p < FAULT_SPI_MAX_POLLS; p++) {
         while ((hw->sr & SPI_SSPSR_RNE_BITS) != 0U) {
             (void)hw->dr;
@@ -356,7 +396,7 @@ static bool fault_spi_wait_idle(spi_hw_t *hw) {
     return false;
 }
 
-static bool fault_spi_tx_byte(spi_hw_t *hw, uint8_t b) {
+static FAULT_NO_STACK_PROTECTOR bool fault_spi_tx_byte(spi_hw_t *hw, uint8_t b) {
     for (uint32_t p = 0U; p < FAULT_SPI_MAX_POLLS; p++) {
         if ((hw->sr & SPI_SSPSR_RNE_BITS) != 0U) {
             (void)hw->dr;
@@ -369,46 +409,43 @@ static bool fault_spi_tx_byte(spi_hw_t *hw, uint8_t b) {
     return false;
 }
 
-static bool fault_lcd_cmd(spi_hw_t *hw, uint8_t cmd) {
+static FAULT_NO_STACK_PROTECTOR bool fault_lcd_cmd(spi_hw_t *hw, uint8_t cmd) {
     if (!fault_spi_wait_idle(hw)) {
         return false;
     }
-    lcd_dc_cmd();
-    lcd_cs_low();
+    fault_dc_cmd();
+    fault_cs_low();
     bool ok = fault_spi_tx_byte(hw, cmd) && fault_spi_wait_idle(hw);
-    lcd_cs_high();
+    fault_cs_high();
     return ok;
 }
 
-static bool fault_lcd_cmd_u16_pair(spi_hw_t *hw, uint8_t cmd, uint16_t a, uint16_t b) {
+static FAULT_NO_STACK_PROTECTOR bool fault_lcd_cmd_u16_pair(spi_hw_t *hw, uint8_t cmd, uint16_t a, uint16_t b) {
     if (!fault_lcd_cmd(hw, cmd)) {
         return false;
     }
-    lcd_dc_data();
-    lcd_cs_low();
+    fault_dc_data();
+    fault_cs_low();
     bool ok = fault_spi_tx_byte(hw, (uint8_t)(a >> 8))   &&
               fault_spi_tx_byte(hw, (uint8_t)(a & 0xFFU)) &&
               fault_spi_tx_byte(hw, (uint8_t)(b >> 8))   &&
               fault_spi_tx_byte(hw, (uint8_t)(b & 0xFFU)) &&
               fault_spi_wait_idle(hw);
-    lcd_cs_high();
+    fault_cs_high();
     return ok;
 }
 
-void display_fault_wipe(void) {
+void FAULT_NO_STACK_PROTECTOR display_fault_wipe(void) {
     const uint32_t io_mask = RESETS_RESET_IO_BANK0_BITS | RESETS_RESET_PADS_BANK0_BITS;
     if ((resets_hw->reset_done & io_mask) != io_mask) {
         return;
     }
 
-    /* 1. Immediately kill backlight via both PWM (if active) and direct SIO */
+    /* 1. Immediately kill backlight via both PWM (if active) and direct MMIO SIO */
     if ((resets_hw->reset_done & RESETS_RESET_PWM_BITS) != 0U) {
         pwm_set_gpio_level(DISPLAY_PIN_BL, 0U);
     }
-    gpio_put(DISPLAY_PIN_BL, 0);
-    gpio_set_dir(DISPLAY_PIN_BL, GPIO_OUT);
-    gpio_set_function(DISPLAY_PIN_BL, GPIO_FUNC_SIO);
-    gpio_put(DISPLAY_PIN_BL, 0);
+    fault_sio_drive_low(DISPLAY_PIN_BL);
 
     /* 2. If SPI1 is out of reset and enabled, sweep all 320x240 ST7789 GRAM
      *    cells to 0x0000 with strictly bounded polling so a wedged bus cannot
@@ -417,20 +454,20 @@ void display_fault_wipe(void) {
         spi_hw_t *hw = spi_get_hw(DISPLAY_SPI_INST);
         if ((hw->cr1 & SPI_SSPCR1_SSE_BITS) != 0U) {
             (void)fault_spi_wait_idle(hw);
-            lcd_cs_high();
+            fault_cs_high();
 
             if (fault_lcd_cmd_u16_pair(hw, 0x2AU, 0U, 319U) &&
                 fault_lcd_cmd_u16_pair(hw, 0x2BU, 0U, 239U) &&
                 fault_lcd_cmd(hw, 0x2CU)) {
-                lcd_dc_data();
-                lcd_cs_low();
+                fault_dc_data();
+                fault_cs_low();
                 for (uint32_t i = 0U; i < (320U * 240U * 2U); i++) {
                     if (!fault_spi_tx_byte(hw, 0U)) {
                         break;
                     }
                 }
                 (void)fault_spi_wait_idle(hw);
-                lcd_cs_high();
+                fault_cs_high();
             }
 
             (void)fault_lcd_cmd(hw, 0x28U); /* DISPOFF */
@@ -438,9 +475,6 @@ void display_fault_wipe(void) {
         }
     }
 
-    /* 3. Hold ST7789 /RESX low until physical power-cycle */
-    gpio_put(DISPLAY_PIN_RST, 0);
-    gpio_set_dir(DISPLAY_PIN_RST, GPIO_OUT);
-    gpio_set_function(DISPLAY_PIN_RST, GPIO_FUNC_SIO);
-    gpio_put(DISPLAY_PIN_RST, 0);
+    /* 3. Hold ST7789 /RESX (DISPLAY_PIN_RST) low until physical power-cycle */
+    fault_sio_drive_low(DISPLAY_PIN_RST);
 }

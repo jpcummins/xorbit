@@ -32,6 +32,7 @@ typedef struct {
     bool      fault_vectors_armed;
     bool      mpu_wx_armed;
     bool      stack_guard_armed;
+    bool      stack_canary_armed;
     bool      debugger_halting_enabled;
     bool      otp_secure_boot;
     bool      otp_debug_disabled;
