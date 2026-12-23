@@ -28,3 +28,4 @@ hardware/xorbit-rng90/tools/board-gen/*.rpt
 # Editor and OS files
 .DS_Store
 *~
+tmp/

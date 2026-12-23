@@ -25,13 +25,30 @@ Raspberry Pi Pico 2 is also a great fit out of the box: it has no radios (no
 Wi-Fi or Bluetooth), hardware SHA-256 (used to double-check software results),
 an onboard hardware RNG, and Secure Boot.
 
-You can put xorbit together two ways:
+The standard setup needs no custom parts and no soldering—just plug a Raspberry
+Pi Pico 2 (with headers) straight into a Waveshare Pico-LCD-1.14 (240×135) or
+Pico-LCD-1.3 (240×240).
 
-- **2-board setup (no soldering):** Plug a Raspberry Pi Pico 2 (with headers)
-  straight into a Waveshare Pico-LCD-1.14 (240×135) or Pico-LCD-1.3 (240×240).
-  No soldering required.
-- **3-board setup (optional RNG90):** Sandwich the xorbit-pi Rev A pass-through
-  board between the Pico 2 and the display to add a dedicated Microchip RNG90.
+## Optional RNG90 Add-on board
+
+![xorbit RNG90 Add-on Rev A board by itself (left) and sandwiched between the Raspberry Pi Pico 2 and Waveshare Pico-LCD-1.3 in the 3-board stack (right)](assets/xorbit-rng90.jpg)
+
+For builders who want a third independent entropy source, the optional
+`xorbit-pi` Rev A pass-through board sandwiches between the Pico 2 and the
+display to add a dedicated Microchip **RNG90** hardware random-number generator
+over I2C (`GP4`/`GP5`, `3V3`).
+
+To be clear about what this buys you: **it doesn't strengthen the randomness**
+of the generated seed—XORing another source doesn't add entropy bits or make an
+already unpredictable output "more random." It only adds another independent
+source for defense in depth, so in 3-Source XOR mode your physical dice rolls,
+the RP2350 onboard TRNG, and the Microchip RNG90 would all have to fail or be
+compromised together.
+
+Unlike the standard 2-board build, this isn't an off-the-shelf part. You'll
+need to have the board fabricated (and solder the pass-through stacking headers,
+plus the 5 SMD components if you skip fab assembly) or wire up an RNG90
+yourself on a breadboard or protoboard.
 
 KiCad sources, BOMs, and fab-ready files live in
 [`hardware/xorbit-rng90/`](hardware/xorbit-rng90/), and board-generation checks
