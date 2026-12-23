@@ -141,6 +141,28 @@ static void test_ct_equal_and_zeroize(void) {
     xorbit_zeroize(a, sizeof(a));
     uint8_t zeros[32] = {0};
     CHECK(memcmp(a, zeros, sizeof(a)) == 0, "zeroize clears buffer");
+
+    /* Constant-buffer detector (catches all-0x00, all-0xFF, constant byte, NULL, len<2) */
+    CHECK(xorbit_buf_is_constant(zeros, sizeof(zeros)), "all-0x00 detected as constant");
+    CHECK(xorbit_buf_non_constant_rbool(zeros, sizeof(zeros)) == XORBIT_RBOOL_FALSE,
+          "all-0x00 rbool false");
+    uint8_t ff[32];
+    memset(ff, 0xFF, sizeof(ff));
+    CHECK(xorbit_buf_is_constant(ff, sizeof(ff)), "all-0xFF detected as constant");
+    uint8_t aa[32];
+    memset(aa, 0xAA, sizeof(aa));
+    CHECK(xorbit_buf_is_constant(aa, sizeof(aa)), "all-0xAA detected as constant");
+    CHECK(xorbit_buf_is_constant(NULL, 32U), "NULL detected as constant");
+    CHECK(xorbit_buf_is_constant(aa, 0U), "len=0 detected as constant");
+    CHECK(xorbit_buf_is_constant(aa, 1U), "len=1 detected as constant");
+
+    aa[31] = 0xABU;
+    CHECK(!xorbit_buf_is_constant(aa, sizeof(aa)), "single diff byte at end is non-constant");
+    CHECK(xorbit_buf_non_constant_rbool(aa, sizeof(aa)) == XORBIT_RBOOL_TRUE,
+          "non-constant rbool true");
+    aa[31] = 0xAAU;
+    aa[0] = 0xABU;
+    CHECK(!xorbit_buf_is_constant(aa, sizeof(aa)), "single diff byte at start is non-constant");
 }
 
 /* Mock hardware SHA-256 backends for dual verification tests */

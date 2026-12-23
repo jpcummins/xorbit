@@ -12,6 +12,7 @@
 #include "drivers/input.h"
 #include "drivers/rp2350_trng.h"
 #include "entropy/xorbit_rcp.h"
+#include "security/secret_mem.h"
 
 #include "pico/time.h"
 #include <stdio.h>
@@ -22,12 +23,6 @@
 #define TOAST_DEFAULT_US      1100000ULL
 #define TOAST_MULTI_US        1200000ULL
 #define TOAST_READY_US        1500000ULL
-
-#if defined(__GNUC__) && defined(PICO_RP2350)
-#define SECRET_BSS __attribute__((section(".secret_bss")))
-#else
-#define SECRET_BSS
-#endif
 
 /* =========================================================================
  * Mode Descriptor Table
@@ -481,32 +476,31 @@ void ux_gen_begin(xorbit_mode_t mode) {
 
     switch (mode) {
         case XORBIT_MODE_2SRC:
-            g_gen_vm.labels[0]  = "Dice SHA-256";
-            g_gen_vm.labels[1]  = "RP2350 TRNG (4x192b)";
-            g_gen_vm.labels[2]  = "Dual SHA-256 Check";
-            g_gen_vm.labels[3]  = "2-Way XOR + BIP39";
-            g_gen_vm.step_count = 4U;
+            g_gen_vm.labels[XORBIT_2SRC_STEP_DICE]      = "Dice Dual SHA-256";
+            g_gen_vm.labels[XORBIT_2SRC_STEP_TRNG]      = "RP2350 TRNG (4x192b)";
+            g_gen_vm.labels[XORBIT_2SRC_STEP_CONDITION] = "TRNG Condition SHA256";
+            g_gen_vm.labels[XORBIT_2SRC_STEP_MIX_BIP39] = "2-Way XOR + BIP39";
+            g_gen_vm.step_count = XORBIT_2SRC_STEP_COUNT;
             break;
         case XORBIT_MODE_3SRC:
-            g_gen_vm.labels[0]  = "Dice SHA-256";
-            g_gen_vm.labels[1]  = "RP2350 TRNG (4x192b)";
-            g_gen_vm.labels[2]  = "RNG90 Wake + Random";
-            g_gen_vm.labels[3]  = "Dual SHA-256 Check";
-            g_gen_vm.labels[4]  = "3-Way XOR + BIP39";
-            g_gen_vm.step_count = 5U;
+            g_gen_vm.labels[XORBIT_3SRC_STEP_DICE]      = "Dice Dual SHA-256";
+            g_gen_vm.labels[XORBIT_3SRC_STEP_TRNG]      = "RP2350 TRNG (4x192b)";
+            g_gen_vm.labels[XORBIT_3SRC_STEP_RNG90]     = "RNG90 Wake + Random";
+            g_gen_vm.labels[XORBIT_3SRC_STEP_CONDITION] = "TRNG Condition SHA256";
+            g_gen_vm.labels[XORBIT_3SRC_STEP_MIX_BIP39] = "3-Way XOR + BIP39";
+            g_gen_vm.step_count = XORBIT_3SRC_STEP_COUNT;
             break;
         case XORBIT_MODE_RNG_ONLY:
-            g_gen_vm.labels[0]  = "RP2350 TRNG (4x192b)";
-            g_gen_vm.labels[1]  = "Dual SHA-256 Check";
-            g_gen_vm.labels[2]  = "BIP39 24-Word Encode";
-            g_gen_vm.step_count = 3U;
+            g_gen_vm.labels[XORBIT_RNG_STEP_TRNG]      = "RP2350 TRNG (4x192b)";
+            g_gen_vm.labels[XORBIT_RNG_STEP_CONDITION] = "TRNG Condition SHA256";
+            g_gen_vm.labels[XORBIT_RNG_STEP_BIP39]     = "BIP39 24-Word Encode";
+            g_gen_vm.step_count = XORBIT_RNG_STEP_COUNT;
             break;
         case XORBIT_MODE_DICE_ONLY:
         default:
-            g_gen_vm.labels[0]  = "Dice SHA-256";
-            g_gen_vm.labels[1]  = "Dual SHA-256 Check";
-            g_gen_vm.labels[2]  = "BIP39 24-Word Encode";
-            g_gen_vm.step_count = 3U;
+            g_gen_vm.labels[XORBIT_DICE_STEP_HASH]  = "Dice Dual SHA-256";
+            g_gen_vm.labels[XORBIT_DICE_STEP_BIP39] = "BIP39 24-Word Encode";
+            g_gen_vm.step_count = XORBIT_DICE_STEP_COUNT;
             break;
     }
 
@@ -546,32 +540,46 @@ typedef struct {
     uint8_t  correct_idx; /* 0..3 */
 } quiz_item_t;
 
-static quiz_item_t g_quiz_items[XORBIT_BIP39_WORD_COUNT] SECRET_BSS;
+static quiz_item_t g_quiz_items[XORBIT_BIP39_WORD_COUNT] XORBIT_SECRET_BSS;
 
-static uint32_t quiz_rand_u32(uint32_t *fallback_state) {
-    uint32_t r = 0U;
-    if (rp2350_trng_read_u32(&r) == XORBIT_OK) {
-        return r;
-    }
-    /* Non-cryptographic xorshift fallback strictly for quiz UI ordering */
-    uint32_t x = *fallback_state;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    *fallback_state = x;
-    return x;
+/* Non-cryptographic xorshift64* PRNG strictly for UI quiz ordering/decoys,
+ * seeded once per quiz from a single RP2350 TRNG block (avoiding ~167
+ * individual TRNG hard resets during prepare_quiz). */
+static uint32_t quiz_prng_next(uint64_t *state) {
+    uint64_t x = *state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *state = x;
+    return (uint32_t)((x * 0x2545F4914F6CDD1DULL) >> 32);
 }
 
 static void prepare_quiz(const uint16_t word_indices[XORBIT_BIP39_WORD_COUNT]) {
-    uint32_t fb = (uint32_t)time_us_64() ^ 0x9E3779B9U;
-    if (fb == 0U) fb = 1U;
+    uint8_t seed_bytes[16] = {0};
+    uint64_t prng_state = 0ULL;
+    if (rp2350_trng_read_raw(seed_bytes, sizeof(seed_bytes)) == XORBIT_OK) {
+        uint64_t s0 = 0ULL;
+        uint64_t s1 = 0ULL;
+        for (size_t i = 0U; i < 8U; i++) {
+            s0 |= (uint64_t)seed_bytes[i] << (i * 8U);
+            s1 |= (uint64_t)seed_bytes[8U + i] << (i * 8U);
+        }
+        prng_state = s0 ^ s1;
+    }
+    xorbit_zeroize(seed_bytes, sizeof(seed_bytes));
+    if (prng_state == 0ULL) {
+        prng_state = time_us_64() ^ 0x9E3779B97F4A7C15ULL;
+        if (prng_state == 0ULL) {
+            prng_state = 1ULL;
+        }
+    }
 
     uint8_t order[XORBIT_BIP39_WORD_COUNT];
     for (uint8_t i = 0U; i < XORBIT_BIP39_WORD_COUNT; i++) {
         order[i] = i;
     }
     for (uint8_t i = XORBIT_BIP39_WORD_COUNT - 1U; i > 0U; i--) {
-        uint8_t j = (uint8_t)(quiz_rand_u32(&fb) % ((uint32_t)i + 1U));
+        uint8_t j = (uint8_t)(quiz_prng_next(&prng_state) % ((uint32_t)i + 1U));
         uint8_t tmp = order[i];
         order[i] = order[j];
         order[j] = tmp;
@@ -585,7 +593,7 @@ static void prepare_quiz(const uint16_t word_indices[XORBIT_BIP39_WORD_COUNT]) {
         c[0] = correct_w;
         uint8_t filled = 1U;
         while (filled < 4U) {
-            uint16_t cand = (uint16_t)(quiz_rand_u32(&fb) % XORBIT_BIP39_WORDLIST_SIZE);
+            uint16_t cand = (uint16_t)(quiz_prng_next(&prng_state) % XORBIT_BIP39_WORDLIST_SIZE);
             bool dup = false;
             for (uint8_t k = 0U; k < filled; k++) {
                 if (c[k] == cand) {
@@ -600,7 +608,7 @@ static void prepare_quiz(const uint16_t word_indices[XORBIT_BIP39_WORD_COUNT]) {
 
         /* Fisher-Yates shuffle the 4 choices */
         for (uint8_t i = 3U; i > 0U; i--) {
-            uint8_t j = (uint8_t)(quiz_rand_u32(&fb) % ((uint32_t)i + 1U));
+            uint8_t j = (uint8_t)(quiz_prng_next(&prng_state) % ((uint32_t)i + 1U));
             uint16_t tmp = c[i];
             c[i] = c[j];
             c[j] = tmp;
@@ -618,6 +626,7 @@ static void prepare_quiz(const uint16_t word_indices[XORBIT_BIP39_WORD_COUNT]) {
         xorbit_zeroize(&correct_w, sizeof(correct_w));
     }
     xorbit_zeroize(order, sizeof(order));
+    xorbit_zeroize(&prng_state, sizeof(prng_state));
 }
 
 static void draw_quiz_question(uint8_t quiz_idx, uint8_t cursor, bool wrong_feedback) {
@@ -794,6 +803,12 @@ static void describe_error(xorbit_err_t err, ux_error_vm_t *vm) {
             vm->code  = "ERR_SHA256_MISMATCH";
             vm->line1 = "HW vs SW SHA-256 differed.";
             vm->line2 = "Possible fault or glitch.";
+            break;
+        case XORBIT_ERR_SHA256_TIMEOUT:
+            vm->title = "SHA-256 HW FAULT";
+            vm->code  = "ERR_SHA256_TIMEOUT";
+            vm->line1 = "RP2350 SHA-256 accelerator";
+            vm->line2 = "timed out. Fail-closed.";
             break;
         default:
             vm->title = "HARDWARE FAULT";

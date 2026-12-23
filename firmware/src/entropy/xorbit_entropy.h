@@ -59,7 +59,8 @@ typedef enum {
     XORBIT_ERR_RNG90_EXEC        = -17,
     XORBIT_ERR_CONSENT_REQUIRED  = -18,
     XORBIT_ERR_SOURCE_FAILED     = -19,
-    XORBIT_ERR_CANCELLED         = -20
+    XORBIT_ERR_CANCELLED         = -20,
+    XORBIT_ERR_SHA256_TIMEOUT    = -21
 } xorbit_err_t;
 
 /* Explicit generation modes (never interchangeable, zero silent fallback). */
@@ -77,6 +78,9 @@ typedef enum {
 
 void xorbit_zeroize(void *ptr, size_t len);
 bool xorbit_ct_equal(const uint8_t *a, const uint8_t *b, size_t len);
+/* Returns true if buf is NULL, len < 2, or every byte in buf[0..len-1] is
+ * identical (catches all-0x00, all-0xFF, and stuck constant-byte hardware reads). */
+bool xorbit_buf_is_constant(const uint8_t *buf, size_t len);
 
 /* =========================================================================
  * Software SHA-256 (src/entropy/sha256_sw.c)
@@ -115,20 +119,10 @@ xorbit_err_t xorbit_sha256_verify_digest(const uint8_t *data, size_t len,
                                          const uint8_t expected_sw[XORBIT_SHA256_DIGEST_SIZE]);
 
 /* =========================================================================
- * Streaming Dice Entropy (src/entropy/dice.c)
+ * Dice Entropy Validation & Dual-Verified SHA-256 (src/entropy/dice.c)
  * ========================================================================= */
 
-typedef struct {
-    xorbit_sha256_ctx_t sha;
-    uint32_t            roll_count;
-    bool                invalid_seen;
-} xorbit_dice_ctx_t;
-
-void         xorbit_dice_init(xorbit_dice_ctx_t *ctx);
-xorbit_err_t xorbit_dice_add_char(xorbit_dice_ctx_t *ctx, char c);
-xorbit_err_t xorbit_dice_add_face(xorbit_dice_ctx_t *ctx, uint8_t face_1_to_6);
-xorbit_err_t xorbit_dice_update(xorbit_dice_ctx_t *ctx, const uint8_t *ascii_rolls, size_t len);
-xorbit_err_t xorbit_dice_final(xorbit_dice_ctx_t *ctx, uint8_t digest_out[XORBIT_SHA256_DIGEST_SIZE]);
+/* Validates >= 100 raw ASCII '1'..'6' rolls and computes Dual HW+SW SHA-256. */
 xorbit_err_t xorbit_dice_hash_buffer(const uint8_t *ascii_rolls, size_t len,
                                      uint8_t digest_out[XORBIT_SHA256_DIGEST_SIZE]);
 
@@ -164,6 +158,37 @@ typedef enum {
     XORBIT_STEP_OK      = 2,
     XORBIT_STEP_FAIL    = 3
 } xorbit_step_status_t;
+
+/* Named pipeline step indices shared by combine.c and ux.c. */
+typedef enum {
+    XORBIT_2SRC_STEP_DICE      = 0,
+    XORBIT_2SRC_STEP_TRNG      = 1,
+    XORBIT_2SRC_STEP_CONDITION = 2,
+    XORBIT_2SRC_STEP_MIX_BIP39 = 3,
+    XORBIT_2SRC_STEP_COUNT     = 4
+} xorbit_step_2src_t;
+
+typedef enum {
+    XORBIT_3SRC_STEP_DICE      = 0,
+    XORBIT_3SRC_STEP_TRNG      = 1,
+    XORBIT_3SRC_STEP_RNG90     = 2,
+    XORBIT_3SRC_STEP_CONDITION = 3,
+    XORBIT_3SRC_STEP_MIX_BIP39 = 4,
+    XORBIT_3SRC_STEP_COUNT     = 5
+} xorbit_step_3src_t;
+
+typedef enum {
+    XORBIT_DICE_STEP_HASH  = 0,
+    XORBIT_DICE_STEP_BIP39 = 1,
+    XORBIT_DICE_STEP_COUNT = 2
+} xorbit_step_dice_t;
+
+typedef enum {
+    XORBIT_RNG_STEP_TRNG      = 0,
+    XORBIT_RNG_STEP_CONDITION = 1,
+    XORBIT_RNG_STEP_BIP39     = 2,
+    XORBIT_RNG_STEP_COUNT     = 3
+} xorbit_step_rng_t;
 
 typedef void (*xorbit_progress_cb_t)(uint8_t step_index, xorbit_step_status_t status, void *user_ctx);
 

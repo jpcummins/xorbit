@@ -64,15 +64,20 @@ void rng90_build_random_cmd(uint8_t tx_out[RNG90_RANDOM_TX_LEN]) {
 
 xorbit_err_t rng90_parse_random_rsp(const uint8_t *rsp, size_t rsp_len,
                                     uint8_t rnd_out[XORBIT_RNG90_OUT_BYTES]) {
-    if (rsp == NULL || rnd_out == NULL || rsp_len < RNG90_ERR_RSP_LEN) {
+    if (rnd_out == NULL) {
+        return XORBIT_ERR_INVALID_ARG;
+    }
+    if (rsp == NULL || rsp_len < RNG90_ERR_RSP_LEN) {
+        xorbit_zeroize(rnd_out, XORBIT_RNG90_OUT_BYTES);
         return XORBIT_ERR_INVALID_ARG;
     }
 
-    uint8_t count     = rsp[0];
+    uint8_t count      = rsp[0];
     uint32_t count_rcp = xorbit_rcp_opaque_u32((uint32_t)count);
 
     /* 4-byte error/status packet from RNG90 */
     if (count == RNG90_ERR_RSP_LEN) {
+        xorbit_zeroize(rnd_out, XORBIT_RNG90_OUT_BYTES);
         uint8_t expected_crc[2];
         rng90_crc16_bytes(rsp, 2U, expected_crc);
         xorbit_rbool_t err_crc = xorbit_ct_equal_rbool(&rsp[2], expected_crc, 2U);
@@ -115,6 +120,16 @@ xorbit_err_t rng90_parse_random_rsp(const uint8_t *rsp, size_t rsp_len,
     }
     xorbit_rcp_btrue(crc_ok_rcp);
     xorbit_rcp_iequal(count_rcp, (uint32_t)RNG90_RANDOM_RSP_LEN);
+
+    /* Reject degenerate constant-byte payloads (all-0x00, all-0xFF, etc.) so a
+     * stuck or faulty RNG90 can never silently degrade 3-Source XOR to 2-Source. */
+    xorbit_rbool_t nc_ok     = xorbit_buf_non_constant_rbool(&rsp[1], XORBIT_RNG90_OUT_BYTES);
+    xorbit_rbool_t nc_ok_rcp = xorbit_rcp_opaque_u32(nc_ok);
+    if (nc_ok != XORBIT_RBOOL_TRUE) {
+        xorbit_zeroize(rnd_out, XORBIT_RNG90_OUT_BYTES);
+        return XORBIT_ERR_RNG90_HEALTH;
+    }
+    xorbit_rcp_btrue(nc_ok_rcp);
 
     memcpy(rnd_out, &rsp[1], XORBIT_RNG90_OUT_BYTES);
     return XORBIT_OK;

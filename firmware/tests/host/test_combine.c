@@ -93,13 +93,52 @@ static void test_trng_conditioning_domain_tag(void) {
     CHECK(xorbit_trng_condition(raw, sizeof(raw), actual) == XORBIT_OK, "trng_condition succeeds");
     CHECK(memcmp(actual, expected, sizeof(expected)) == 0, "trng_condition matches domain-tagged SHA-256");
 
-    /* Invalid lengths & NULLs */
+    /* Invalid lengths & NULLs (all zeroize output when non-NULL) */
+    uint8_t zeros[XORBIT_SHA256_DIGEST_SIZE] = {0};
+    memset(actual, 0xAA, sizeof(actual));
     CHECK(xorbit_trng_condition(raw, XORBIT_TRNG_RAW_BYTES - 1U, actual) == XORBIT_ERR_INVALID_ARG,
           "trng_condition rejects short length");
+    CHECK(memcmp(actual, zeros, sizeof(actual)) == 0, "trng_condition wipes out on short length");
+
+    memset(actual, 0xAA, sizeof(actual));
     CHECK(xorbit_trng_condition(NULL, XORBIT_TRNG_RAW_BYTES, actual) == XORBIT_ERR_INVALID_ARG,
           "trng_condition rejects NULL input");
+    CHECK(memcmp(actual, zeros, sizeof(actual)) == 0, "trng_condition wipes out on NULL input");
+
     CHECK(xorbit_trng_condition(raw, XORBIT_TRNG_RAW_BYTES, NULL) == XORBIT_ERR_INVALID_ARG,
           "trng_condition rejects NULL output");
+
+    /* Degenerate constant buffers (all-0x00, all-0xFF, constant 0xA5) fail closed */
+    static const uint8_t CONST_VALS[] = {0x00U, 0xFFU, 0xA5U};
+    for (size_t c = 0U; c < sizeof(CONST_VALS); c++) {
+        uint8_t bad_raw[XORBIT_TRNG_RAW_BYTES];
+        memset(bad_raw, CONST_VALS[c], sizeof(bad_raw));
+        memset(actual, 0xBB, sizeof(actual));
+        CHECK(xorbit_trng_condition(bad_raw, sizeof(bad_raw), actual) == XORBIT_ERR_TRNG_FAULT,
+              "trng_condition rejects constant raw TRNG buffer");
+        CHECK(memcmp(actual, zeros, sizeof(actual)) == 0,
+              "trng_condition wipes out on constant buffer");
+    }
+
+    /* Single constant 24-byte EHR block among 4 blocks fails closed */
+    uint8_t one_const_blk[XORBIT_TRNG_RAW_BYTES];
+    fill_mock_trng_raw(one_const_blk);
+    memset(&one_const_blk[2U * XORBIT_TRNG_BLOCK_BYTES], 0x00U, XORBIT_TRNG_BLOCK_BYTES);
+    memset(actual, 0xCC, sizeof(actual));
+    CHECK(xorbit_trng_condition(one_const_blk, sizeof(one_const_blk), actual) == XORBIT_ERR_TRNG_FAULT,
+          "trng_condition rejects single constant 192-bit block");
+    CHECK(memcmp(actual, zeros, sizeof(actual)) == 0,
+          "trng_condition wipes out on constant block");
+
+    /* Duplicate 24-byte EHR blocks (block 0 == block 2) fail closed */
+    uint8_t dup_blk[XORBIT_TRNG_RAW_BYTES];
+    fill_mock_trng_raw(dup_blk);
+    memcpy(&dup_blk[2U * XORBIT_TRNG_BLOCK_BYTES], &dup_blk[0], XORBIT_TRNG_BLOCK_BYTES);
+    memset(actual, 0xDD, sizeof(actual));
+    CHECK(xorbit_trng_condition(dup_blk, sizeof(dup_blk), actual) == XORBIT_ERR_TRNG_FAULT,
+          "trng_condition rejects duplicate 192-bit EHR blocks");
+    CHECK(memcmp(actual, zeros, sizeof(actual)) == 0,
+          "trng_condition wipes out on duplicate blocks");
 }
 
 static void test_all_four_modes_exact_math(void) {
@@ -142,7 +181,7 @@ static void test_all_four_modes_exact_math(void) {
           "derive_dice_only succeeds");
     CHECK(xorbit_host_rcp_count == XORBIT_RCP_CNT_DICE_DONE, "derive_dice_only RCP exit count");
     CHECK(memcmp(got, exp_dice, sizeof(got)) == 0, "derive_dice_only exact match");
-    CHECK(plog.count == 6U, "dice_only reports 3 steps (running+ok)");
+    CHECK(plog.count == (XORBIT_DICE_STEP_COUNT * 2U), "dice_only reports 2 steps (running+ok)");
 
     /* 2. 2-Source XOR */
     g_trng_ret = XORBIT_OK;
@@ -240,15 +279,19 @@ static void test_fail_closed_fault_injection(void) {
         CHECK(memcmp(out, zeros, sizeof(out)) == 0, "rng-only wipes output on TRNG fault");
     }
 
-    /* C. Dice < 100 rolls or invalid char rejected in all dice modes */
+    /* C. Dice < 100 rolls or invalid char rejected in all dice modes without invoking HW RNGs */
     g_trng_ret = XORBIT_OK;
     g_rng90_ret = XORBIT_OK;
+    g_trng_calls = 0;
+    g_rng90_calls = 0;
     CHECK(xorbit_derive_2src(dice, 99U, mock_trng_read, out, NULL, NULL) == XORBIT_ERR_DICE_TOO_FEW,
           "2-src rejects 99 rolls");
     CHECK(xorbit_derive_3src(dice, 99U, mock_trng_read, mock_rng90_read, out, NULL, NULL)
           == XORBIT_ERR_DICE_TOO_FEW, "3-src rejects 99 rolls");
     CHECK(xorbit_derive_dice_only(dice, 99U, out, NULL, NULL) == XORBIT_ERR_DICE_TOO_FEW,
           "dice-only rejects 99 rolls");
+    CHECK(g_trng_calls == 0 && g_rng90_calls == 0,
+          "HW RNGs not called when dice count < 100");
 
     dice[42] = '9';
     CHECK(xorbit_derive_2src(dice, sizeof(dice), mock_trng_read, out, NULL, NULL) == XORBIT_ERR_DICE_CHAR,
@@ -257,7 +300,30 @@ static void test_fail_closed_fault_injection(void) {
           == XORBIT_ERR_DICE_CHAR, "3-src rejects invalid die char");
     CHECK(xorbit_derive_dice_only(dice, sizeof(dice), out, NULL, NULL) == XORBIT_ERR_DICE_CHAR,
           "dice-only rejects invalid die char");
+    CHECK(g_trng_calls == 0 && g_rng90_calls == 0,
+          "HW RNGs not called when dice contains invalid char");
     dice[42] = '6';
+
+    /* C2. Invalid NULL args wipe word_indices_out */
+    memset(out, 0x99, sizeof(out));
+    CHECK(xorbit_derive_2src(NULL, sizeof(dice), mock_trng_read, out, NULL, NULL) == XORBIT_ERR_INVALID_ARG,
+          "2-src rejects NULL dice");
+    CHECK(memcmp(out, zeros, sizeof(out)) == 0, "2-src wipes out on NULL dice");
+
+    memset(out, 0x99, sizeof(out));
+    CHECK(xorbit_derive_3src(dice, sizeof(dice), mock_trng_read, NULL, out, NULL, NULL) == XORBIT_ERR_INVALID_ARG,
+          "3-src rejects NULL rng90_fn and wipes out");
+    CHECK(memcmp(out, zeros, sizeof(out)) == 0, "3-src wipes out on NULL rng90_fn");
+
+    memset(out, 0x99, sizeof(out));
+    CHECK(xorbit_derive_dice_only(NULL, sizeof(dice), out, NULL, NULL) == XORBIT_ERR_INVALID_ARG,
+          "dice-only rejects NULL dice");
+    CHECK(memcmp(out, zeros, sizeof(out)) == 0, "dice-only wipes out on NULL dice");
+
+    memset(out, 0x99, sizeof(out));
+    CHECK(xorbit_derive_rng_only(XORBIT_RNG_ONLY_CONSENT_TOKEN, NULL, out, NULL, NULL) == XORBIT_ERR_INVALID_ARG,
+          "rng-only rejects NULL trng_fn");
+    CHECK(memcmp(out, zeros, sizeof(out)) == 0, "rng-only wipes out on NULL trng_fn");
 
     /* D. RNG-Only strictly requires exact consent token and does not touch TRNG without it */
     static const uint32_t BAD_TOKENS[] = {
@@ -361,11 +427,73 @@ static void test_late_stage_sha256_fault_wipes_outputs(void) {
     xorbit_sha256_set_hw_backend(NULL);
 }
 
+static uint8_t g_const_fill_byte = 0x00U;
+
+static xorbit_err_t mock_trng_const(uint8_t ehr_out[XORBIT_TRNG_RAW_BYTES]) {
+    memset(ehr_out, g_const_fill_byte, XORBIT_TRNG_RAW_BYTES);
+    return XORBIT_OK;
+}
+
+static xorbit_err_t mock_trng_dup_blocks(uint8_t ehr_out[XORBIT_TRNG_RAW_BYTES]) {
+    fill_mock_trng_raw(ehr_out);
+    memcpy(&ehr_out[XORBIT_TRNG_BLOCK_BYTES], &ehr_out[0], XORBIT_TRNG_BLOCK_BYTES);
+    return XORBIT_OK;
+}
+
+static xorbit_err_t mock_rng90_const(uint8_t rnd_out[XORBIT_RNG90_OUT_BYTES]) {
+    memset(rnd_out, g_const_fill_byte, XORBIT_RNG90_OUT_BYTES);
+    return XORBIT_OK;
+}
+
+static void test_degenerate_hw_outputs_fail_closed(void) {
+    uint8_t dice[100];
+    memset(dice, '4', sizeof(dice));
+    uint16_t out[XORBIT_BIP39_WORD_COUNT];
+    uint16_t zeros[XORBIT_BIP39_WORD_COUNT] = {0};
+
+    g_trng_ret = XORBIT_OK;
+    g_rng90_ret = XORBIT_OK;
+
+    static const uint8_t CONST_VALS[] = {0x00U, 0xFFU, 0x5AU};
+    for (size_t i = 0U; i < sizeof(CONST_VALS); i++) {
+        g_const_fill_byte = CONST_VALS[i];
+
+        /* Degenerate RNG90 output must never silently degrade 3-Source to 2-Source */
+        memset(out, 0xEE, sizeof(out));
+        CHECK(xorbit_derive_3src(dice, sizeof(dice), mock_trng_read, mock_rng90_const, out, NULL, NULL)
+              == XORBIT_ERR_RNG90_HEALTH, "3-src rejects constant RNG90 output");
+        CHECK(memcmp(out, zeros, sizeof(out)) == 0, "3-src wipes out on constant RNG90 output");
+
+        /* Degenerate TRNG output must fail closed in 2-src, 3-src, and rng-only */
+        memset(out, 0xEE, sizeof(out));
+        CHECK(xorbit_derive_2src(dice, sizeof(dice), mock_trng_const, out, NULL, NULL)
+              == XORBIT_ERR_TRNG_FAULT, "2-src rejects constant TRNG output");
+        CHECK(memcmp(out, zeros, sizeof(out)) == 0, "2-src wipes out on constant TRNG");
+
+        memset(out, 0xEE, sizeof(out));
+        CHECK(xorbit_derive_3src(dice, sizeof(dice), mock_trng_const, mock_rng90_read, out, NULL, NULL)
+              == XORBIT_ERR_TRNG_FAULT, "3-src rejects constant TRNG output");
+        CHECK(memcmp(out, zeros, sizeof(out)) == 0, "3-src wipes out on constant TRNG");
+
+        memset(out, 0xEE, sizeof(out));
+        CHECK(xorbit_derive_rng_only(XORBIT_RNG_ONLY_CONSENT_TOKEN, mock_trng_const, out, NULL, NULL)
+              == XORBIT_ERR_TRNG_FAULT, "rng-only rejects constant TRNG output");
+        CHECK(memcmp(out, zeros, sizeof(out)) == 0, "rng-only wipes out on constant TRNG");
+    }
+
+    /* Duplicate 192-bit EHR blocks fail closed */
+    memset(out, 0xEE, sizeof(out));
+    CHECK(xorbit_derive_2src(dice, sizeof(dice), mock_trng_dup_blocks, out, NULL, NULL)
+          == XORBIT_ERR_TRNG_FAULT, "2-src rejects duplicate TRNG EHR blocks");
+    CHECK(memcmp(out, zeros, sizeof(out)) == 0, "2-src wipes out on duplicate TRNG blocks");
+}
+
 int main(void) {
     test_trng_conditioning_domain_tag();
     test_all_four_modes_exact_math();
     test_fail_closed_fault_injection();
     test_late_stage_sha256_fault_wipes_outputs();
+    test_degenerate_hw_outputs_fail_closed();
 
     if (g_failures != 0) {
         fprintf(stderr, "test_combine: %d failure(s)\n", g_failures);

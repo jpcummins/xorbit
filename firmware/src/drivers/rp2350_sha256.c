@@ -8,16 +8,31 @@
 #include "hardware/regs/sha256.h"
 #include "hardware/resets.h"
 #include "hardware/structs/sha256.h"
+#include <stdbool.h>
 #include <string.h>
 
+/* Bounded poll cap for WDATA_RDY and SUM_VLD (~57 cycles per 64-byte block on
+ * RP2350; 65536 polls gives >1000x headroom while preventing unbounded hangs). */
+#define RP2350_SHA256_MAX_POLLS 65536U
+
 void rp2350_sha256_hw_wipe(void) {
+    /* Assert and hold SHA-256 peripheral in hardware reset when idle so SUM0..7
+     * and WDATA are wiped and inaccessible between hashes. */
     reset_block(RESETS_RESET_SHA256_BITS);
-    unreset_block_wait(RESETS_RESET_SHA256_BITS);
 }
 
-static void hw_write_block(const uint8_t block[64]) {
-    while ((sha256_hw->csr & SHA256_CSR_WDATA_RDY_BITS) == 0U) {
-        /* Wait for peripheral to be ready for next 64-byte block */
+static bool hw_wait_csr_bits(uint32_t mask) {
+    for (uint32_t poll = 0U; poll < RP2350_SHA256_MAX_POLLS; poll++) {
+        if ((sha256_hw->csr & mask) != 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool hw_write_block(const uint8_t block[64]) {
+    if (!hw_wait_csr_bits(SHA256_CSR_WDATA_RDY_BITS)) {
+        return false;
     }
     for (size_t i = 0U; i < 16U; i++) {
         /* With BSWAP=0, write big-endian 32-bit words directly */
@@ -27,27 +42,38 @@ static void hw_write_block(const uint8_t block[64]) {
                      ((uint32_t)block[i * 4U + 3U]);
         sha256_hw->wdata = w;
     }
+    return true;
 }
 
 xorbit_err_t rp2350_sha256_hw_oneshot(const uint8_t *data, size_t len,
                                       uint8_t out[XORBIT_SHA256_DIGEST_SIZE]) {
-    if (out == NULL || (data == NULL && len > 0U)) {
+    if (out == NULL) {
+        return XORBIT_ERR_INVALID_ARG;
+    }
+    if (data == NULL && len > 0U) {
+        xorbit_zeroize(out, XORBIT_SHA256_DIGEST_SIZE);
         return XORBIT_ERR_INVALID_ARG;
     }
 
-    rp2350_sha256_hw_wipe();
+    reset_block(RESETS_RESET_SHA256_BITS);
+    unreset_block_wait(RESETS_RESET_SHA256_BITS);
 
     /* Start a fresh SHA-256 computation, BSWAP=0 (we pack big-endian words) */
     sha256_hw->csr = SHA256_CSR_START_BITS;
 
+    uint8_t pad[64];
+    xorbit_err_t err = XORBIT_OK;
+
     size_t offset = 0U;
     while (offset + 64U <= len) {
-        hw_write_block(&data[offset]);
+        if (!hw_write_block(&data[offset])) {
+            err = XORBIT_ERR_SHA256_TIMEOUT;
+            goto cleanup;
+        }
         offset += 64U;
     }
 
     /* Final padding block(s) per FIPS 180-4 */
-    uint8_t pad[64];
     size_t rem = len - offset;
     memset(pad, 0, sizeof(pad));
     if (rem > 0U) {
@@ -56,7 +82,10 @@ xorbit_err_t rp2350_sha256_hw_oneshot(const uint8_t *data, size_t len,
     pad[rem] = 0x80U;
 
     if (rem >= 56U) {
-        hw_write_block(pad);
+        if (!hw_write_block(pad)) {
+            err = XORBIT_ERR_SHA256_TIMEOUT;
+            goto cleanup;
+        }
         memset(pad, 0, sizeof(pad));
     }
 
@@ -64,11 +93,15 @@ xorbit_err_t rp2350_sha256_hw_oneshot(const uint8_t *data, size_t len,
     for (size_t i = 0U; i < 8U; i++) {
         pad[56U + i] = (uint8_t)(total_bits >> (56U - i * 8U));
     }
-    hw_write_block(pad);
-    xorbit_zeroize(pad, sizeof(pad));
+    if (!hw_write_block(pad)) {
+        err = XORBIT_ERR_SHA256_TIMEOUT;
+        goto cleanup;
+    }
 
     /* Wait for final digest to become valid */
-    while ((sha256_hw->csr & SHA256_CSR_SUM_VLD_BITS) == 0U) {
+    if (!hw_wait_csr_bits(SHA256_CSR_SUM_VLD_BITS)) {
+        err = XORBIT_ERR_SHA256_TIMEOUT;
+        goto cleanup;
     }
 
     for (size_t i = 0U; i < 8U; i++) {
@@ -79,7 +112,12 @@ xorbit_err_t rp2350_sha256_hw_oneshot(const uint8_t *data, size_t len,
         out[i * 4U + 3U] = (uint8_t)(s);
     }
 
-    /* Immediately wipe hardware SUM0..7 and WDATA registers */
+cleanup:
+    xorbit_zeroize(pad, sizeof(pad));
+    if (err != XORBIT_OK) {
+        xorbit_zeroize(out, XORBIT_SHA256_DIGEST_SIZE);
+    }
+    /* Immediately wipe and hold hardware SUM0..7 and WDATA in reset */
     rp2350_sha256_hw_wipe();
-    return XORBIT_OK;
+    return err;
 }

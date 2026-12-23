@@ -100,6 +100,22 @@ static void test_parse_valid_random_rsp(void) {
           "wrong count byte rejected with LEN error");
     CHECK(rng90_parse_random_rsp(rsp, 34U, rnd) == XORBIT_ERR_RNG90_LEN,
           "truncated response buffer rejected with LEN error");
+
+    /* Degenerate constant-byte payload (all-0x00, all-0xFF, constant 0x5A) even
+     * with valid CRC-16 must fail closed with HEALTH error and zeroize rnd_out. */
+    static const uint8_t CONST_BYTES[] = {0x00U, 0xFFU, 0x5AU};
+    for (size_t i = 0U; i < sizeof(CONST_BYTES); i++) {
+        uint8_t const_rsp[RNG90_RANDOM_RSP_LEN];
+        const_rsp[0] = RNG90_RANDOM_RSP_LEN;
+        memset(&const_rsp[1], CONST_BYTES[i], XORBIT_RNG90_OUT_BYTES);
+        rng90_crc16_bytes(const_rsp, RNG90_RANDOM_RSP_LEN - 2U,
+                          &const_rsp[RNG90_RANDOM_RSP_LEN - 2U]);
+        memset(rnd, 0xEE, sizeof(rnd));
+        CHECK(rng90_parse_random_rsp(const_rsp, sizeof(const_rsp), rnd) == XORBIT_ERR_RNG90_HEALTH,
+              "constant-byte RNG90 payload rejected with HEALTH error");
+        CHECK(memcmp(rnd, zeros, sizeof(rnd)) == 0,
+              "rnd_out zeroized on constant-byte RNG90 payload");
+    }
 }
 
 static void check_status_error_packet(uint8_t status_code, xorbit_err_t expected_err, const char *label) {
@@ -109,12 +125,17 @@ static void check_status_error_packet(uint8_t status_code, xorbit_err_t expected
     rng90_crc16_bytes(pkt, 2U, &pkt[2]);
 
     uint8_t rnd[XORBIT_RNG90_OUT_BYTES];
+    uint8_t zeros[XORBIT_RNG90_OUT_BYTES] = {0};
+    memset(rnd, 0xCC, sizeof(rnd));
     CHECK(rng90_parse_random_rsp(pkt, sizeof(pkt), rnd) == expected_err, label);
+    CHECK(memcmp(rnd, zeros, sizeof(rnd)) == 0, "rnd_out zeroized on 4-byte status error");
 
-    /* Corrupt CRC on 4-byte status packet -> must return CRC error */
+    /* Corrupt CRC on 4-byte status packet -> must return CRC error and wipe rnd_out */
     pkt[3] ^= 0x01U;
+    memset(rnd, 0xCC, sizeof(rnd));
     CHECK(rng90_parse_random_rsp(pkt, sizeof(pkt), rnd) == XORBIT_ERR_RNG90_CRC,
           "corrupted 4-byte error packet returns CRC error");
+    CHECK(memcmp(rnd, zeros, sizeof(rnd)) == 0, "rnd_out zeroized on bad 4-byte CRC");
 }
 
 static void test_parse_error_status_packets(void) {
@@ -124,12 +145,17 @@ static void test_parse_error_status_packets(void) {
     check_status_error_packet(RNG90_STATUS_PARSE_ERR,    XORBIT_ERR_RNG90_EXEC,     "status 0x03 -> EXEC");
     check_status_error_packet(RNG90_STATUS_EXEC_ERR,     XORBIT_ERR_RNG90_EXEC,     "status 0x0F -> EXEC");
 
-    /* Invalid args */
+    /* Invalid args (zeroizes rnd_out when non-NULL) */
     uint8_t buf[4] = {0};
     uint8_t rnd[XORBIT_RNG90_OUT_BYTES];
+    uint8_t zeros[XORBIT_RNG90_OUT_BYTES] = {0};
+    memset(rnd, 0xAA, sizeof(rnd));
     CHECK(rng90_parse_random_rsp(NULL, 35U, rnd) == XORBIT_ERR_INVALID_ARG, "NULL rsp rejected");
+    CHECK(memcmp(rnd, zeros, sizeof(rnd)) == 0, "rnd_out zeroized on NULL rsp");
     CHECK(rng90_parse_random_rsp(buf, 35U, NULL) == XORBIT_ERR_INVALID_ARG, "NULL rnd_out rejected");
+    memset(rnd, 0xAA, sizeof(rnd));
     CHECK(rng90_parse_random_rsp(buf, 3U, rnd) == XORBIT_ERR_INVALID_ARG, "rsp_len < 4 rejected");
+    CHECK(memcmp(rnd, zeros, sizeof(rnd)) == 0, "rnd_out zeroized on rsp_len < 4");
 }
 
 int main(void) {

@@ -58,7 +58,7 @@ typedef uint32_t xorbit_rbool_t;
 #define XORBIT_RCP_CNT_3SRC_BASE  0x30U
 #define XORBIT_RCP_CNT_3SRC_DONE  0x36U
 #define XORBIT_RCP_CNT_DICE_BASE  0x40U
-#define XORBIT_RCP_CNT_DICE_DONE  0x44U
+#define XORBIT_RCP_CNT_DICE_DONE  0x43U
 #define XORBIT_RCP_CNT_RNG_BASE   0x50U
 #define XORBIT_RCP_CNT_RNG_DONE   0x54U
 
@@ -192,6 +192,11 @@ static inline void xorbit_host_rcp_canary_check_fn(uint8_t tag, uint32_t val) {
 /* Constant-time buffer equality returning a hardened RCP boolean and
  * verifying both zero difference and full loop completion via RCP. */
 xorbit_rbool_t xorbit_ct_equal_rbool(const uint8_t *a, const uint8_t *b, size_t len);
+
+/* Constant-time check that buf[0..len-1] is non-constant (at least two bytes
+ * differ; catches all-0x00, all-0xFF, and stuck constant-byte outputs),
+ * returning a hardened RCP boolean with loop completion verified via RCP. */
+xorbit_rbool_t xorbit_buf_non_constant_rbool(const uint8_t *buf, size_t len);
 
 #ifdef __cplusplus
 }

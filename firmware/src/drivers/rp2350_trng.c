@@ -20,7 +20,7 @@
  * 12 MHz XOSC while completing 4 x 192-bit blocks in ~4.5 ms. */
 #define RP2350_TRNG_SAMPLE_CNT          211U
 #define RP2350_TRNG_SAMPLE_CNT_STEP     52U
-#define RP2350_TRNG_DEFAULT_CHAIN_LEN   1U      /* Inverter chain 1 (rotates 0..3 on retry) */
+#define RP2350_TRNG_DEFAULT_CHAIN_LEN   1U      /* Inverter chain 1 (rotates 1..3 on retry) */
 #define RP2350_TRNG_MAX_VN_PER_ATTEMPT  64U     /* Max Von Neumann 32-bit run discards per block */
 #define RP2350_TRNG_MAX_BLOCK_RETRIES   32U     /* Bounded retries across chains before fail-closed */
 #define RP2350_TRNG_SW_RESET_MAX_POLLS  2048U
@@ -56,6 +56,9 @@ static void trng_stop(void) {
     trng_hw->rnd_source_enable = 0U;
     trng_hw->rst_bits_counter  = TRNG_RST_BITS_COUNTER_RST_BITS_COUNTER_BITS;
     trng_hw->rng_icr           = RP2350_TRNG_ICR_CLEAR_SW;
+    /* Hold TRNG peripheral in hardware reset while idle so partial EHR state is
+     * cleared and the ROSC stops running between entropy collections. */
+    reset_block(RESETS_RESET_TRNG_BITS);
 }
 
 static xorbit_err_t trng_configure_and_start(uint32_t chain_sel, uint32_t sample_cnt) {
@@ -110,13 +113,12 @@ static xorbit_err_t trng_hard_reset_and_start(uint32_t chain_sel) {
     return trng_configure_and_start(chain_sel, RP2350_TRNG_SAMPLE_CNT);
 }
 
-void rp2350_trng_reset(void) {
-    (void)trng_hard_reset_and_start(RP2350_TRNG_DEFAULT_CHAIN_LEN);
-}
-
 static xorbit_err_t trng_restart_attempt(uint32_t *chain_sel, uint32_t retries) {
-    *chain_sel = (*chain_sel + 1U) & TRNG_TRNG_CONFIG_RND_SRC_SEL_BITS;
-    uint32_t sample_cnt = RP2350_TRNG_SAMPLE_CNT + (retries / 4U) * RP2350_TRNG_SAMPLE_CNT_STEP;
+    /* Rotate across inverter chains 1..3 (skipping shortest chain 0, which
+     * RP2350 Datasheet §12.12.2 notes is most susceptible to harmonic locking)
+     * and step sample_cnt upward every full rotation. */
+    *chain_sel = (*chain_sel >= 3U) ? 1U : (*chain_sel + 1U);
+    uint32_t sample_cnt = RP2350_TRNG_SAMPLE_CNT + (retries / 3U) * RP2350_TRNG_SAMPLE_CNT_STEP;
     return trng_configure_and_start(*chain_sel, sample_cnt);
 }
 
@@ -244,6 +246,23 @@ static xorbit_err_t trng_read_one_block(uint8_t block_out[XORBIT_TRNG_BLOCK_BYTE
                 block_out[i * 4U + 3U] = (uint8_t)((w >> 24) & 0xFFU);
             }
             xorbit_zeroize(words, sizeof(words));
+
+            /* Reject constant-byte blocks (all-0xFF, all-0x00, stuck pattern) */
+            xorbit_rbool_t nc_ok     = xorbit_buf_non_constant_rbool(block_out, XORBIT_TRNG_BLOCK_BYTES);
+            xorbit_rbool_t nc_ok_rcp = xorbit_rcp_opaque_u32(nc_ok);
+            if (nc_ok != XORBIT_RBOOL_TRUE) {
+                xorbit_zeroize(block_out, XORBIT_TRNG_BLOCK_BYTES);
+                if (++retries > RP2350_TRNG_MAX_BLOCK_RETRIES) {
+                    return XORBIT_ERR_TRNG_FAULT;
+                }
+                xorbit_err_t rerr = trng_restart_attempt(chain_sel, retries);
+                if (rerr != XORBIT_OK) {
+                    return rerr;
+                }
+                vn_events = 0U;
+                continue;
+            }
+            xorbit_rcp_btrue(nc_ok_rcp);
             return XORBIT_OK;
         }
 
@@ -284,6 +303,25 @@ xorbit_err_t rp2350_trng_read_blocks(uint8_t ehr_out[XORBIT_TRNG_RAW_BYTES]) {
     }
 
     xorbit_rcp_iequal(xorbit_rcp_opaque_u32((uint32_t)blocks_done), XORBIT_TRNG_BLOCKS);
+
+    /* Reject duplicate 192-bit blocks across the 4 collected EHR runs (catches
+     * stuck EHR registers or bus-read replay). */
+    for (size_t i = 0U; i < XORBIT_TRNG_BLOCKS; i++) {
+        for (size_t j = i + 1U; j < XORBIT_TRNG_BLOCKS; j++) {
+            xorbit_rbool_t eq = xorbit_ct_equal_rbool(
+                &ehr_out[i * XORBIT_TRNG_BLOCK_BYTES],
+                &ehr_out[j * XORBIT_TRNG_BLOCK_BYTES],
+                XORBIT_TRNG_BLOCK_BYTES);
+            xorbit_rbool_t eq_rcp = xorbit_rcp_opaque_u32(eq);
+            if (eq != XORBIT_RBOOL_FALSE) {
+                xorbit_zeroize(ehr_out, XORBIT_TRNG_RAW_BYTES);
+                trng_stop();
+                return XORBIT_ERR_TRNG_FAULT;
+            }
+            xorbit_rcp_bfalse(eq_rcp);
+        }
+    }
+
     xorbit_rcp_canary_check(0x60U, rcp_canary);
     trng_stop();
     return XORBIT_OK;

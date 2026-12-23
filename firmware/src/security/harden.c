@@ -242,10 +242,18 @@ static void configure_mpu_wx(void) {
 
 static void arm_and_lock_glitch_detector(void) {
     /* Configure RP2350 Glitch Detector sensitivity (DEFAULT=NO override with
-     * matched DET0..3 + DET0_INV..3_INV at XORBIT_GLITCH_DETECTOR_SENS), arm
-     * all 4 detectors, and lock the peripheral against disarming or downgrade
-     * (RP2350 Datasheet §10.9.3). */
-    uint32_t expected_sens = security_glitch_sensitivity_word(XORBIT_GLITCH_DETECTOR_SENS);
+     * matched DET0..3 + DET0_INV..3_INV at max(XORBIT_GLITCH_DETECTOR_SENS,
+     * OTP CRIT1.GLITCH_DETECTOR_SENS) so firmware never downgrades an
+     * OTP-provisioned higher sensitivity), arm all 4 detectors, and lock the
+     * peripheral against disarming or downgrade (RP2350 Datasheet §10.9.3). */
+    uint32_t otp_sens = (otp_hw->critical & OTP_CRITICAL_GLITCH_DETECTOR_SENS_BITS) >>
+                        OTP_CRITICAL_GLITCH_DETECTOR_SENS_LSB;
+    uint32_t level = XORBIT_GLITCH_DETECTOR_SENS;
+    if (otp_sens > level && otp_sens <= 3U) {
+        level = otp_sens;
+    }
+
+    uint32_t expected_sens = security_glitch_sensitivity_word(level);
     glitch_detector_hw->disarm      = GLITCH_DETECTOR_DISARM_VALUE_NO;
     glitch_detector_hw->sensitivity = expected_sens;
     glitch_detector_hw->arm         = GLITCH_DETECTOR_ARM_VALUE_YES;

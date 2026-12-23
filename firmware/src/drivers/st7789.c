@@ -9,6 +9,7 @@
 #include "boards/board_config.h"
 #include "drivers/display.h"
 #include "entropy/xorbit_entropy.h"
+#include "security/secret_mem.h"
 
 #include "hardware/gpio.h"
 #include "hardware/pwm.h"
@@ -24,13 +25,6 @@
 #include "hardware/structs/spi.h"
 #include "pico/time.h"
 #include <string.h>
-
-/* Place framebuffer in .secret_bss so xorbit_wipe_and_halt() wipes it unconditionally */
-#if defined(__GNUC__) && defined(PICO_RP2350)
-#define SECRET_BSS __attribute__((section(".secret_bss")))
-#else
-#define SECRET_BSS
-#endif
 
 #ifndef DISPLAY_DEFAULT_BRIGHTNESS_PCT
 #define DISPLAY_DEFAULT_BRIGHTNESS_PCT 50U
@@ -125,7 +119,7 @@ static const st7789_profile_t ST7789_PROFILES[] = {
 
 #define ST7789_PROFILE_COUNT ((uint8_t)(sizeof(ST7789_PROFILES) / sizeof(ST7789_PROFILES[0])))
 
-static uint16_t g_fb[DISPLAY_WIDTH * DISPLAY_HEIGHT] SECRET_BSS;
+static uint16_t g_fb[DISPLAY_WIDTH * DISPLAY_HEIGHT] XORBIT_SECRET_BSS;
 static uint8_t  g_brightness_pct = DISPLAY_DEFAULT_BRIGHTNESS_PCT;
 static uint8_t  g_profile_idx    = DISPLAY_DEFAULT_PROFILE;
 static bool     g_backlight_on   = false;
@@ -334,9 +328,11 @@ void display_set_profile(uint8_t profile_idx) {
 void display_wipe_gram(void) {
     xorbit_zeroize(g_fb, sizeof(g_fb));
 
-    /* Sweep the entire 320x240 ST7789 internal GRAM (in MV=1 landscape
-     * orientation) with zeros so no sensitive pixel data remains anywhere in
-     * the controller regardless of panel size or window offset. */
+    /* Force MV=1 landscape addressing (0x70) so CASET(0..319) x RASET(0..239)
+     * covers all 320x240 ST7789 internal GRAM cells regardless of panel size,
+     * window offset, or board orientation, then restore DISPLAY_MADCTL. */
+    uint8_t wipe_madctl = 0x70U;
+    lcd_write_cmd_data(0x36U, &wipe_madctl, 1U);
     lcd_set_window(0U, 0U, 319U, 239U);
     static const uint8_t zeros[240 * 2] = {0};
     lcd_dc_data();
@@ -345,6 +341,9 @@ void display_wipe_gram(void) {
         spi_write_blocking(DISPLAY_SPI_INST, zeros, sizeof(zeros));
     }
     lcd_cs_high();
+
+    uint8_t restore_madctl = (uint8_t)DISPLAY_MADCTL;
+    lcd_write_cmd_data(0x36U, &restore_madctl, 1U);
 }
 
 #define FAULT_SPI_MAX_POLLS 4096U
@@ -420,6 +419,18 @@ static FAULT_NO_STACK_PROTECTOR bool fault_lcd_cmd(spi_hw_t *hw, uint8_t cmd) {
     return ok;
 }
 
+static FAULT_NO_STACK_PROTECTOR bool fault_lcd_cmd_u8(spi_hw_t *hw, uint8_t cmd, uint8_t val) {
+    if (!fault_lcd_cmd(hw, cmd)) {
+        return false;
+    }
+    fault_dc_data();
+    fault_cs_low();
+    bool ok = fault_spi_tx_byte(hw, val) &&
+              fault_spi_wait_idle(hw);
+    fault_cs_high();
+    return ok;
+}
+
 static FAULT_NO_STACK_PROTECTOR bool fault_lcd_cmd_u16_pair(spi_hw_t *hw, uint8_t cmd, uint16_t a, uint16_t b) {
     if (!fault_lcd_cmd(hw, cmd)) {
         return false;
@@ -456,7 +467,8 @@ void FAULT_NO_STACK_PROTECTOR display_fault_wipe(void) {
             (void)fault_spi_wait_idle(hw);
             fault_cs_high();
 
-            if (fault_lcd_cmd_u16_pair(hw, 0x2AU, 0U, 319U) &&
+            if (fault_lcd_cmd_u8(hw, 0x36U, 0x70U) &&
+                fault_lcd_cmd_u16_pair(hw, 0x2AU, 0U, 319U) &&
                 fault_lcd_cmd_u16_pair(hw, 0x2BU, 0U, 239U) &&
                 fault_lcd_cmd(hw, 0x2CU)) {
                 fault_dc_data();

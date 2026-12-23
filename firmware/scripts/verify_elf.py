@@ -66,9 +66,23 @@ FORBIDDEN_RELEASE_SYMS = (
 
 REQUIRED_RCP_FUNCS_COMMON = (
     "xorbit_ct_equal_rbool",
+    "xorbit_buf_non_constant_rbool",
     "xorbit_sha256_verified",
+    "xorbit_trng_condition",
     "rp2350_trng_read_blocks",
     "rng90_parse_random_rsp",
+)
+
+REQUIRED_SECRET_BSS_SYMS_RELEASE = (
+    "g_dice_rolls",
+    "g_word_indices",
+    "g_quiz_items",
+    "g_fb",
+)
+
+REQUIRED_SECRET_BSS_SYMS_BENCH = (
+    "g_bench_secret_canary",
+    "g_fb",
 )
 
 REQUIRED_RCP_FUNCS_RELEASE = (
@@ -119,6 +133,19 @@ def verify_target(build_dir: str, tgt: str) -> None:
         )
     if (bss_end - bss_start) % 4 != 0 or (sec_end - sec_start) % 4 != 0:
         raise SystemExit(f"{tgt}: BSS / .secret_bss not 4-byte aligned")
+
+    req_secret_syms = (
+        REQUIRED_SECRET_BSS_SYMS_RELEASE if "_release_" in tgt else REQUIRED_SECRET_BSS_SYMS_BENCH
+    )
+    for sym in req_secret_syms:
+        if sym not in syms:
+            raise SystemExit(f"{tgt}: missing required .secret_bss symbol {sym}")
+        addr = syms[sym]
+        if not (sec_start <= addr < sec_end):
+            raise SystemExit(
+                f"{tgt}: secret symbol {sym} at 0x{addr:08x} is outside "
+                f".secret_bss [0x{sec_start:08x}..0x{sec_end:08x})"
+            )
 
     stack_btm = syms["__StackBottom"]
     scratch_y_end = syms["__scratch_y_end__"]

@@ -217,6 +217,7 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
     target_include_directories(${REL_TGT} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_definitions(${REL_TGT} PRIVATE
         XORBIT_FIRMWARE_VERSION="${XORBIT_FIRMWARE_VERSION}"
+        XORBIT_RELEASE_BUILD=1
     )
     target_link_libraries(${REL_TGT} PRIVATE xorbit_entropy ${XORBIT_PICO_LIBS})
     pico_set_linker_script(${REL_TGT} "${XORBIT_LINKER_SCRIPT}")

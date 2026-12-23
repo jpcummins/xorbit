@@ -20,8 +20,14 @@
  *   5. Cancel any pending lazy FPU save (FPCCR.LSPACT=0, FPCAR=0) and zeroize
  *      s0..s31 + fpscr when CP10 is enabled.
  *   6. On fault paths, invoke bounded display_fault_wipe() to kill backlight
- *      and zero-sweep ST7789 GRAM, then re-zeroize SCRATCH_Y.
- *   7. Scrub r0..r12, lr, psp, and apsr to zero, then halt forever in WFI.
+ *      and zero-sweep ST7789 GRAM.
+ *   7. Sweep full SRAM:
+ *        - Release builds: restore VTOR to immutable XIP Flash __vectors and
+ *          zeroize 100% of RP2350 SRAM [0x20000000..0x20082000) (520 KB).
+ *        - Bench builds: zeroize [__data_start__..0x20082000) (all .data,
+ *          .bss, .secret_bss, heap, SCRATCH_X, SCRATCH_Y) while preserving
+ *          .uninitialized_data for warm-SRAM retention fault tests.
+ *   8. Scrub r0..r12, lr, psp, and apsr to zero, then halt forever in WFI.
  */
 
 #include "pico.h"
@@ -197,27 +203,42 @@ regular_func xorbit_sram_regs_wipe_and_halt
     dsb     sy
 
     /* 9. On fault paths (r4 != 0), shut off LCD backlight and bounded-sweep
-     *    ST7789 GRAM, then re-zeroize SCRATCH_Y to erase its call frame. */
-    cbz     r4, .Lfinal_reg_scrub
+     *    ST7789 GRAM (uses only Flash constants & MMIO, zero SRAM globals). */
+    cbz     r4, .Lfull_sram_wipe
     bl      display_fault_wipe
+
+.Lfull_sram_wipe:
+    /* 10. Full SRAM sweep before halting:
+     *     - Release builds restore SCB->VTOR to the immutable XIP Flash vector
+     *       table (__vectors) so an NMI during WFI stays valid, then wipe 100%
+     *       of RP2350 SRAM [0x20000000..0x20082000) (520 KB).
+     *     - Bench builds wipe [__data_start__..0x20082000), clearing all .data,
+     *       .bss, .secret_bss, heap, SCRATCH_X, SCRATCH_Y, and __stack_chk_guard
+     *       while preserving .uninitialized_data for warm-retention bench tests. */
     movs    r0, #0
     ldr     r1, =__StackTop
     msr     msp, r1
-    ldr     r1, =__scratch_y_end__
+#if defined(XORBIT_RELEASE_BUILD)
+    ldr     r1, =(PPB_BASE + M33_VTOR_OFFSET)
+    ldr     r2, =__vectors
+    str     r2, [r1]
+    dsb     sy
+    isb
+    ldr     r1, =SRAM_BASE
+#else
+    ldr     r1, =__data_start__
+#endif
     ldr     r2, =__StackTop
-.Lrewipe_stack_loop:
+.Lwipe_all_sram_loop:
     cmp     r1, r2
     bhs     .Lfinal_reg_scrub
     stmia   r1!, {r0}
-    b       .Lrewipe_stack_loop
+    b       .Lwipe_all_sram_loop
 
 .Lfinal_reg_scrub:
-    /* 10. Zeroize per-boot stack-protector canary in .data, scrub all CPU
-     *     general-purpose, link, PSP, and APSR registers, then halt in an
-     *     infinite WFI loop until physical power-cycle. */
+    /* 11. Scrub all CPU general-purpose, link, PSP, and APSR registers, then
+     *     halt in an infinite WFI loop until physical power-cycle. */
     movs    r0, #0
-    ldr     r1, =__stack_chk_guard
-    str     r0, [r1]
     msr     psp, r0
     msr     apsr_nzcvq, r0
     mov     r1, r0

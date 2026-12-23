@@ -17,9 +17,6 @@
 extern "C" {
 #endif
 
-/* Resets and initializes the RP2350 TRNG with all hardware health checks enabled. */
-void rp2350_trng_reset(void);
-
 /* Collects 4 consecutive valid 192-bit EHR_DATA[0..5] blocks (96 bytes total)
  * with all hardware health checks active (trng_debug_control = 0). Per RP2350
  * Datasheet §12.12.4, discarded health-check runs are reset and re-collected up

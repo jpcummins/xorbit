@@ -221,6 +221,17 @@ static void exercise_viewport(int w, int h, uint8_t expected_wpp) {
     ux_view_generating(&gvm);
     CHECK(count_non_bg_pixels(COL_BG) > 100U, "completed generating view drew content");
 
+    /* 2-step Dice-Only generating pipeline */
+    memset(&gvm, 0, sizeof(gvm));
+    gvm.mode_info  = &mode_2src;
+    gvm.labels[0]  = "Dice Dual SHA-256";
+    gvm.labels[1]  = "BIP39 24-Word Encode";
+    gvm.status[0]  = (uint8_t)XORBIT_STEP_OK;
+    gvm.status[1]  = (uint8_t)XORBIT_STEP_OK;
+    gvm.step_count = XORBIT_DICE_STEP_COUNT;
+    ux_view_generating(&gvm);
+    CHECK(count_non_bg_pixels(COL_BG) > 100U, "2-step generating view drew content");
+
     /* 6. Mnemonic pages, quiz intro, quiz question, wipe confirm */
     uint16_t words[XORBIT_BIP39_WORD_COUNT];
     for (uint8_t i = 0U; i < XORBIT_BIP39_WORD_COUNT; i++) {

@@ -129,6 +129,7 @@ SECTIONS
     } > RAM
 
     .data : {
+        . = ALIGN(4);
         __data_start__ = .;
         *(vtable)
         *(.data*)

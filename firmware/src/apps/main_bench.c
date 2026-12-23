@@ -22,11 +22,14 @@
 #include "entropy/xorbit_entropy.h"
 #include "entropy/xorbit_rcp.h"
 #include "security/harden.h"
+#include "security/secret_mem.h"
 
 #include "hardware/regs/addressmap.h"
 #include "hardware/regs/glitch_detector.h"
 #include "hardware/regs/m33.h"
+#include "hardware/regs/resets.h"
 #include "hardware/regs/sha256.h"
+#include "hardware/resets.h"
 #include "hardware/structs/glitch_detector.h"
 #include "hardware/structs/scb.h"
 #include "hardware/structs/sha256.h"
@@ -38,10 +41,8 @@
 #include <string.h>
 
 #if defined(__GNUC__) && defined(PICO_RP2350)
-#define SECRET_BSS   __attribute__((section(".secret_bss")))
 #define UNINIT_DATA  __attribute__((section(".uninitialized_data")))
 #else
-#define SECRET_BSS
 #define UNINIT_DATA
 #endif
 
@@ -50,7 +51,7 @@
 extern uint8_t __secret_bss_start__[];
 extern uint8_t __secret_bss_end__[];
 
-static volatile uint8_t  g_bench_secret_canary[32] SECRET_BSS;
+static volatile uint8_t  g_bench_secret_canary[32] XORBIT_SECRET_BSS;
 static volatile uint32_t g_bench_uninit_marker     UNINIT_DATA;
 
 static bool g_boot_secret_bss_zeroed = false;
@@ -233,6 +234,7 @@ static void cmd_fault_test(const char *kind, bool auto_reboot) {
     for (size_t i = 0U; i < 16U; i++) {
         stack_sentinel[i] = 0xDEADBEEFU ^ (uint32_t)i;
     }
+    unreset_block_wait(RESETS_RESET_SHA256_BITS);
     sha256_hw->csr   = SHA256_CSR_START_BITS;
     sha256_hw->wdata = 0xCAFEBABEU;
 

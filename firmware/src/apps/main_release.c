@@ -28,16 +28,11 @@
 #include "entropy/xorbit_entropy.h"
 #include "entropy/xorbit_rcp.h"
 #include "security/harden.h"
+#include "security/secret_mem.h"
 #include "ux/ux_interface.h"
 
-#if defined(__GNUC__) && defined(PICO_RP2350)
-#define SECRET_BSS __attribute__((section(".secret_bss")))
-#else
-#define SECRET_BSS
-#endif
-
-static uint8_t  g_dice_rolls[UX_MAX_DICE_ROLLS] SECRET_BSS;
-static uint16_t g_word_indices[XORBIT_BIP39_WORD_COUNT] SECRET_BSS;
+static uint8_t  g_dice_rolls[UX_MAX_DICE_ROLLS] XORBIT_SECRET_BSS;
+static uint16_t g_word_indices[XORBIT_BIP39_WORD_COUNT] XORBIT_SECRET_BSS;
 
 int main(void) {
     security_init_release();
