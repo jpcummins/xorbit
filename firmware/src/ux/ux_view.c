@@ -754,7 +754,7 @@ void ux_view_quiz_intro(bool quiz_ready, uint8_t quiz_idx) {
         gfx_fill_rect(8, 23, vp.w - 16, 90, COL_CARD_DARK);
         gfx_stroke_rect(8, 23, vp.w - 16, 90, COL_CYAN, 1);
 
-        gfx_draw_text_centered("CHECK PAPER", 31, COL_CYAN, 2, 0, vp.w);
+        gfx_draw_text_centered("QUIZ", 31, COL_CYAN, 2, 0, vp.w);
         gfx_draw_text_centered("Confirm all 24 words in random", 53, COL_WHITE, 1, 0, vp.w);
         gfx_draw_text_centered("order from your written backup", 66, COL_WHITE, 1, 0, vp.w);
         gfx_draw_text_centered("before memory wipe.", 79, COL_SLATE_300, 1, 0, vp.w);
@@ -765,7 +765,7 @@ void ux_view_quiz_intro(bool quiz_ready, uint8_t quiz_idx) {
         gfx_fill_rect(10, card_y, vp.w - 20, card_h, COL_CARD_DARK);
         gfx_stroke_rect(10, card_y, vp.w - 20, card_h, COL_CYAN, 2);
 
-        gfx_draw_text_centered("CHECK PAPER", card_y + 18, COL_CYAN, 2, 0, vp.w);
+        gfx_draw_text_centered("QUIZ", card_y + 18, COL_CYAN, 2, 0, vp.w);
         gfx_hline(24, card_y + 44, vp.w - 48, COL_DIV_BLUE1);
         gfx_draw_text_centered("Confirm all 24 words in random", card_y + 62, COL_WHITE, 1, 0, vp.w);
         gfx_draw_text_centered("order from your written backup", card_y + 80, COL_WHITE, 1, 0, vp.w);
