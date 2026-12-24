@@ -9,12 +9,12 @@ The CMake build (`CMakeLists.txt`) produces four RP2350 firmware images—a
 production **release** build and an unlocked development **bench** build for
 each supported Waveshare ST7789 display:
 
-| Target | Display | USB / Serial | Purpose |
-|---|---|---|---|
-| `xorbit_release_lcd114` | Waveshare Pico-LCD-1.14 (240×135) | USB held in reset (power-only) | Production offline generator |
-| `xorbit_release_lcd13` | Waveshare Pico-LCD-1.3 (240×240) | USB held in reset (power-only) | Production offline generator |
-| `xorbit_bench_lcd114` | Waveshare Pico-LCD-1.14 (240×135) | USB CDC CLI enabled | Dev bring-up & entropy capture |
-| `xorbit_bench_lcd13` | Waveshare Pico-LCD-1.3 (240×240) | USB CDC CLI enabled | Dev bring-up & entropy capture |
+| Target                  | Display                           | USB / Serial                   | Purpose                        |
+| ----------------------- | --------------------------------- | ------------------------------ | ------------------------------ |
+| `xorbit_release_lcd114` | Waveshare Pico-LCD-1.14 (240×135) | USB held in reset (power-only) | Production offline generator   |
+| `xorbit_release_lcd13`  | Waveshare Pico-LCD-1.3 (240×240)  | USB held in reset (power-only) | Production offline generator   |
+| `xorbit_bench_lcd114`   | Waveshare Pico-LCD-1.14 (240×135) | USB CDC CLI enabled            | Dev bring-up & entropy capture |
+| `xorbit_bench_lcd13`    | Waveshare Pico-LCD-1.3 (240×240)  | USB CDC CLI enabled            | Dev bring-up & entropy capture |
 
 All release targets detect the optional Microchip RNG90 add-on board at boot
 (I2C0 `GP4`/`GP5`, address `0x40`). Selecting 3-Source XOR mode strictly

@@ -1,9 +1,11 @@
 # xorbit
 
+xorbit is an offline 24-word BIP-39 seed generator built on a
+Raspberry Pi Pico 2 and a Waveshare LCD module.
+
 ![xorbit 2-board build: back showing the Raspberry Pi Pico 2 (left) and front showing the Waveshare Pico-LCD-1.3 running the 2-Source dice entry screen (right)](assets/xorbit.jpg)
 
-xorbit is a pocket-sized, offline 24-word BIP-39 seed generator built on a
-Raspberry Pi Pico 2 and a Waveshare LCD module. It mixes your physical dice
+xorbit mixes your physical dice
 rolls with onboard hardware randomness so you never have to bet everything on a
 single entropy source. If you're the fully paranoid tin-foil-hat type, there's
 also an optional add-on board that drops in a Microchip RNG90 for a third
@@ -57,8 +59,7 @@ are covered in
 
 ## Build
 
-Builds run inside a pinned Docker container for bit-for-bit reproducible output
-in `firmware/dist/`:
+Builds are reproducible:
 
 ```sh
 cd firmware
@@ -69,7 +70,7 @@ cd firmware
 ## Signing and verification
 
 Official `.uf2` binaries and `SHA256SUMS.txt` manifests come with detached GPG
-signatures prefixed with the maintainer's 16-character OpenPGP key ID
+signatures prefixed with my ([github.com/jpcummins](https://github.com/jpcummins)) GPG key
 (`CFDDDD71FE60D6AB-*.asc`), signed by
 [`CFDDDD71FE60D6AB-KEYS.asc`](CFDDDD71FE60D6AB-KEYS.asc):
 
@@ -96,33 +97,6 @@ gpg --verify CFDDDD71FE60D6AB-SHA256SUMS.txt.asc SHA256SUMS.txt
 gpg --verify CFDDDD71FE60D6AB-xorbit_release_lcd114.uf2.asc xorbit_release_lcd114.uf2
 sha256sum --ignore-missing -c SHA256SUMS.txt
 ```
-
-Just make sure `gpg --verify` shows primary fingerprint
-`C87E 0824 01B3 B897 7AA2  02FF CFDD DD71 FE60 D6AB`. Better yet, run
-`./docker/build.sh` on the tagged commit and confirm your local hashes match!
-
-**Maintainer release signing** runs on the host (so hardware keys work via
-`gpg-agent`) and self-verifies against
-[`CFDDDD71FE60D6AB-KEYS.asc`](CFDDDD71FE60D6AB-KEYS.asc):
-
-```sh
-cd firmware
-./docker/build.sh --verify --sign   # Build, verify reproducibility, and sign
-./scripts/sign.sh                   # Or sign an existing firmware/dist/ build
-```
-
-## What's where
-
-- [`CFDDDD71FE60D6AB-KEYS.asc`](CFDDDD71FE60D6AB-KEYS.asc) — Maintainer GPG
-  public key for verifying releases and encrypting security reports.
-- [`firmware/`](firmware/) — RP2350 C firmware, host unit tests, reproducible
-  Docker build, and signing/verification scripts (see
-  [`firmware/README.md`](firmware/README.md)).
-- [`hardware/xorbit-rng90/`](hardware/xorbit-rng90/) — KiCad schematics/PCB,
-  design-verification scripts, and fabrication files (see
-  [`hardware/xorbit-rng90/README.md`](hardware/xorbit-rng90/README.md)).
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Development workflow, testing, and
-  contribution guidelines.
 
 ## Security & license
 
