@@ -13,10 +13,11 @@
 #define RNG90_I2C_INST         i2c0
 #define RNG90_PIN_SDA          4U
 #define RNG90_PIN_SCL          5U
-#define RNG90_WAKE_BAUD_HZ     100000U /* 100 kHz: 0x00 holds SDA low for ~80 us >= t_WLO (60 us) */
+#define RNG90_WAKE_BAUD_HZ     100000U /* 100 kHz standard-mode wake transaction (DS40002499A 3.2.1) */
 #define RNG90_DATA_BAUD_HZ     400000U
 #define RNG90_I2C_TIMEOUT_US   10000U  /* 10 ms per I2C transaction */
 #define RNG90_WAKE_TPU_MS      3U      /* DS40002499A: t_PU >= 2.0 ms */
+#define RNG90_SLEEP_SETTLE_MS  2U      /* Settle after a Sleep word before re-issuing wake */
 #define RNG90_EXEC_FIRST_MS    58U     /* First Random after wake: 57 ms typ / 72 ms max */
 #define RNG90_EXEC_POLL_MS     4U
 #define RNG90_EXEC_MAX_MS      120U
@@ -42,13 +43,48 @@ void rng90_sleep(void) {
     g_rng90_is_awake = false;
 }
 
-static xorbit_err_t rng90_wake(void) {
-    /* Temporarily drop to 100 kHz so transmitting general-call 0x00 holds SDA
-     * low for >= 80 us (exceeding DS40002499A t_WLO >= 60 us). Expected NACK. */
+xorbit_err_t rng90_wake(void) {
+    /* DS40002499A 3.2.1 wake sequence: Start -> matching device address
+     * (0x40, write) -> expected NACK -> Stop. The RNG90 exits sleep only when
+     * the transmitted address matches its configured address; the general-call
+     * / held-SDA wake pulse used by other Microchip CryptoAuthentication parts
+     * does not wake this device.
+     *
+     * The RP2350 DW_apb_i2c controller realizes this transaction exactly: a
+     * one-byte write to 0x40 with the RNG90 asleep aborts on the address-phase
+     * NACK, flushes the TX FIFO (the data byte below is never transmitted),
+     * and issues the Stop automatically. That single data byte only reaches
+     * the bus when the RNG90 is unexpectedly already awake and ACKs the
+     * address -- so it is the Sleep word address (0x01), which harmlessly
+     * re-synchronizes the device into sleep (never 0x00 Reset or 0x03
+     * Command) before the wake transaction is retried once below. */
     i2c_set_baudrate(RNG90_I2C_INST, RNG90_WAKE_BAUD_HZ);
-    uint8_t dummy = 0x00U;
-    (void)i2c_write_timeout_us(RNG90_I2C_INST, 0x00U, &dummy, 1U, false, RNG90_I2C_TIMEOUT_US);
+
+    int wret = 0;
+    for (uint8_t attempt = 0U; attempt < 2U; attempt++) {
+        uint8_t word = RNG90_WORD_ADDR_SLEEP;
+        wret = i2c_write_timeout_us(RNG90_I2C_INST, RNG90_I2C_ADDR, &word, 1U,
+                                    false, RNG90_I2C_TIMEOUT_US);
+        if (wret != 1) {
+            break; /* Address NACK (device asleep: wake triggered) or bus fault */
+        }
+        /* Address ACKed: the RNG90 was already awake and the word above just
+         * put it back to sleep. Settle, then re-issue the wake transaction. */
+        sleep_ms(RNG90_SLEEP_SETTLE_MS);
+    }
+
     i2c_set_baudrate(RNG90_I2C_INST, RNG90_DATA_BAUD_HZ);
+
+    /* The 3.2.1 wake transaction must end in the expected address NACK
+     * (PICO_ERROR_GENERIC). PICO_ERROR_TIMEOUT means SDA/SCL are held low
+     * (stuck bus); any other result means a foreign device occupies 0x40. */
+    uint32_t wret_rcp = xorbit_rcp_opaque_u32((uint32_t)wret);
+    if (wret != PICO_ERROR_GENERIC) {
+        g_rng90_is_awake = false;
+        return (wret == PICO_ERROR_TIMEOUT) ? XORBIT_ERR_RNG90_TIMEOUT
+                                            : XORBIT_ERR_RNG90_NACK;
+    }
+    xorbit_rcp_iequal(wret_rcp, (uint32_t)PICO_ERROR_GENERIC);
 
     /* Wait t_PU >= 2.0 ms for RNG90 oscillator & logic wake-up */
     sleep_ms(RNG90_WAKE_TPU_MS);
@@ -76,13 +112,15 @@ static xorbit_err_t rng90_wake(void) {
 }
 
 bool rng90_probe(void) {
-    /* Try waking up to 2 times in case the chip was mid-state on power-on */
+    /* Try the full wake sequence up to 2 times: rng90_wake() itself already
+     * re-synchronizes an unexpectedly awake RNG90, so the second attempt only
+     * guards against a device caught mid-transition on power-on (e.g. still
+     * running its power-up self-tests and NACKing while busy). */
     for (int attempt = 0; attempt < 2; attempt++) {
         if (rng90_wake() == XORBIT_OK) {
             rng90_sleep();
             return true;
         }
-        /* If already awake, sending sleep and re-waking cleanly synchronizes it */
         rng90_sleep();
         sleep_ms(2U);
     }

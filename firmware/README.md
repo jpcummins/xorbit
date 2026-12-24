@@ -85,8 +85,8 @@ ctest --test-dir build-host --output-on-failure
     `SHA-256`/`TRNG`/`I2C0` registers, ST7789 display GRAM, and CPU/FPU
     registers before halting in `WFI`.
 - [`src/apps/`](src/apps/) — `main_release.c` (production) and `main_bench.c`
-  (USB CDC serial `selftest`, `lockdown`, `fault-test`, and raw entropy
-  streaming CLI).
+  (USB CDC serial `selftest`, `rng90-test`, `lockdown`, `fault-test`, and raw
+  entropy streaming CLI).
 - [`docs/PROVISIONING.md`](docs/PROVISIONING.md) — Hardware fault-path testing
   (`pico-bench`), Secure Boot signing, OTP provisioning, and SWD debug lockdown
   verification runbook.

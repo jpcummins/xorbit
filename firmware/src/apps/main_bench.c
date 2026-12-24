@@ -13,6 +13,7 @@
  *   trng-restart <N> <B>
  *   rng90-raw <bytes> [sleep|awake]
  *   combined <bytes>
+ *   rng90-test
  */
 #include "drivers/display.h"
 #include "drivers/input.h"
@@ -24,6 +25,7 @@
 #include "security/harden.h"
 #include "security/secret_mem.h"
 
+#include "hardware/i2c.h"
 #include "hardware/regs/addressmap.h"
 #include "hardware/regs/glitch_detector.h"
 #include "hardware/regs/m33.h"
@@ -47,6 +49,14 @@
 #endif
 
 #define BENCH_WARM_MARKER_MAGIC 0x5842574DU /* "XBWM" */
+
+/* rng90-test tuning: sleep->wake cycles, consecutive keep-awake reads, an
+ * I2C0 address guaranteed unoccupied on every supported stack (only the RNG90
+ * at 0x40 is ever on GP4/GP5), and a matching per-transaction timeout. */
+#define RNG90_TEST_SLEEP_WAKE_ITERS  8U
+#define RNG90_TEST_AWAKE_READS       4U
+#define RNG90_TEST_UNUSED_ADDR       0x2AU
+#define RNG90_TEST_I2C_TIMEOUT_US    10000U
 
 extern uint8_t __secret_bss_start__[];
 extern uint8_t __secret_bss_end__[];
@@ -166,9 +176,9 @@ static void cmd_selftest(void) {
     err = rp2350_trng_read_blocks(trng_raw);
     printf("RP2350 TRNG : %s (err=%d)\n", (err == XORBIT_OK) ? "PASS" : "FAIL", (int)err);
 
-    /* 3. Optional RNG90 Random (includes Wake + CRC) then probe if needed.
-     * Avoid rng90_probe() immediately followed by Random: probe puts the chip
-     * back to sleep, and the back-to-back sleep->wake used to NACK. */
+    /* 3. Optional RNG90 Random (includes the 3.2.1 wake + CRC) then probe if
+     * needed. Random runs first so a cold boot exercises the wake directly;
+     * `rng90-test` covers the probe->Random back-to-back path in depth. */
     uint8_t rnd[XORBIT_RNG90_OUT_BYTES];
     err = rng90_get_random(rnd);
     bool present = (err == XORBIT_OK);
@@ -192,6 +202,115 @@ static void cmd_selftest(void) {
     printf("Input Mask  : 0x%02X\n", (unsigned)input_read_raw_mask());
     printf("=== SELFTEST DONE ===\n");
     xorbit_zeroize(trng_raw, sizeof(trng_raw));
+}
+
+/* On-device RNG90 wake & sleep/wake compliance test against DS40002499A
+ * 3.2.1 (Start -> matching device address 0x40 -> expected NACK -> Stop,
+ * t_PU wait, then 4-byte wake token {0x04, 0x11, 0x33, 0x43} validation):
+ *   T1 cold power-up wake (first RNG90 bus transaction of this command --
+ *       power-cycle the stack and run `rng90-test` as the first command for
+ *       a true cold power-up),
+ *   T2 repeated sleep->wake cycles,
+ *   T3 wake while already awake (address ACK -> sleep re-sync -> retry),
+ *   T4 production boot path: probe immediately followed by Random,
+ *   T5 consecutive keep-awake Random reads (no wake between commands),
+ *   T6 NACK case: one-byte write to an unoccupied address must NACK cleanly
+ *       (PICO_ERROR_GENERIC, not a timeout) and the next 0x40 wake must
+ *       behave normally (no wedged controller/bus after the abort).
+ * On a 2-board stack (no RNG90) every step must instead fail closed with a
+ * clean RNG90_NACK, verifying the absent-device path end-to-end. */
+static void cmd_rng90_test(void) {
+    printf("=== RNG90 WAKE COMPLIANCE TEST (DS40002499A 3.2.1) ===\n");
+    unsigned passed = 0U;
+    unsigned total  = 0U;
+    bool ok;
+
+    /* T1: Cold power-up wake. */
+    xorbit_err_t err = rng90_wake();
+    bool present = (err == XORBIT_OK);
+    ok = present || (err == XORBIT_ERR_RNG90_NACK);
+    total++;
+    passed += ok ? 1U : 0U;
+    printf("Cold power-up wake : %s (err=%d)\n", ok ? "PASS" : "FAIL", (int)err);
+    rng90_sleep();
+    sleep_ms(2U);
+
+    /* T2: Sleep -> wake cycles; every wake must return a valid token. */
+    unsigned woke = 0U;
+    xorbit_err_t last_wake_err = XORBIT_OK;
+    for (unsigned i = 0U; i < RNG90_TEST_SLEEP_WAKE_ITERS; i++) {
+        rng90_sleep();
+        sleep_ms(2U);
+        last_wake_err = rng90_wake();
+        if (last_wake_err == XORBIT_OK) {
+            woke++;
+        }
+    }
+    ok = present ? (woke == RNG90_TEST_SLEEP_WAKE_ITERS)
+                 : (woke == 0U && last_wake_err == XORBIT_ERR_RNG90_NACK);
+    total++;
+    passed += ok ? 1U : 0U;
+    printf("Sleep->Wake x%u    : %s (%u/%u woke, last err=%d)\n",
+           RNG90_TEST_SLEEP_WAKE_ITERS, ok ? "PASS" : "FAIL",
+           woke, RNG90_TEST_SLEEP_WAKE_ITERS, (int)last_wake_err);
+
+    /* T3: Wake while already awake (device is awake from T2): the address
+     * ACKs, the Sleep word re-synchronizes the device, and the retried
+     * transaction must produce a fresh valid wake token. */
+    err = rng90_wake();
+    ok = present ? (err == XORBIT_OK) : (err == XORBIT_ERR_RNG90_NACK);
+    total++;
+    passed += ok ? 1U : 0U;
+    printf("Wake while awake   : %s (err=%d)\n", ok ? "PASS" : "FAIL", (int)err);
+
+    /* T4: Production boot path: probe (wake + token + sleep) immediately
+     * followed by Random (wake again + command + CRC-16 validation). */
+    bool probed = rng90_probe();
+    uint8_t rnd[XORBIT_RNG90_OUT_BYTES];
+    err = rng90_get_random(rnd);
+    ok = present ? (probed && (err == XORBIT_OK))
+                 : (!probed && (err == XORBIT_ERR_RNG90_NACK));
+    xorbit_zeroize(rnd, sizeof(rnd));
+    total++;
+    passed += ok ? 1U : 0U;
+    printf("Probe -> Random    : %s (probe=%d err=%d)\n",
+           ok ? "PASS" : "FAIL", probed ? 1 : 0, (int)err);
+
+    /* T5: Consecutive keep-awake Random reads (already-awake data path). */
+    unsigned reads = 0U;
+    xorbit_err_t rnd_err = XORBIT_OK;
+    for (unsigned i = 0U; i < RNG90_TEST_AWAKE_READS; i++) {
+        rnd_err = rng90_get_random_ex(rnd, true);
+        if (rnd_err == XORBIT_OK) {
+            reads++;
+        }
+    }
+    rng90_sleep();
+    ok = present ? (reads == RNG90_TEST_AWAKE_READS)
+                 : (reads == 0U && rnd_err == XORBIT_ERR_RNG90_NACK);
+    xorbit_zeroize(rnd, sizeof(rnd));
+    total++;
+    passed += ok ? 1U : 0U;
+    printf("Keep-awake reads   : %s (%u/%u)\n", ok ? "PASS" : "FAIL",
+           reads, RNG90_TEST_AWAKE_READS);
+
+    /* T6: NACK case on an unoccupied address + bus/controller recovery. */
+    uint8_t byte = 0x00U;
+    int wret = i2c_write_timeout_us(i2c0, RNG90_TEST_UNUSED_ADDR, &byte, 1U,
+                                    false, RNG90_TEST_I2C_TIMEOUT_US);
+    err = rng90_wake();
+    rng90_sleep();
+    ok = (wret == PICO_ERROR_GENERIC) &&
+         (present ? (err == XORBIT_OK) : (err == XORBIT_ERR_RNG90_NACK));
+    total++;
+    passed += ok ? 1U : 0U;
+    printf("NACK bus recovery  : %s (write=%d, wake err=%d)\n",
+           ok ? "PASS" : "FAIL", wret, (int)err);
+
+    printf("=== RNG90-TEST %s: %s, %u/%u steps ===\n",
+           (passed == total) ? "PASS" : "FAIL",
+           present ? "PRESENT (0x40)" : "ABSENT (fail-closed NACK verified)",
+           passed, total);
 }
 
 static void __attribute__((noinline)) trigger_stack_canary_fault(void) {
@@ -544,8 +663,10 @@ int main(void) {
         } else if (strncmp(line, "combined ", 9U) == 0) {
             size_t n = (size_t)strtoul(line + 9U, NULL, 10);
             cmd_combined(n);
+        } else if (strcmp(line, "rng90-test") == 0) {
+            cmd_rng90_test();
         } else {
-            printf("Commands: selftest | lockdown | glitch-bench <0..3> [ms] | fault-test <mode> [reboot] | trng-raw <B> | trng-restart <N> <B> | rng90-raw <B> [sleep|awake] | combined <B>\n");
+            printf("Commands: selftest | lockdown | glitch-bench <0..3> [ms] | fault-test <mode> [reboot] | trng-raw <B> | trng-restart <N> <B> | rng90-raw <B> [sleep|awake] | combined <B> | rng90-test\n");
         }
     }
 }

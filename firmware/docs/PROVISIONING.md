@@ -45,7 +45,44 @@ and stackless assembly fault-wipe routine (`src/security/panic_wipe.S`).
    - `Glitch Det  : armed=0 locked=0 sens=0x00000000 had_glitch=0 trig=0x0 ...` (unlocked on dev bench until `glitch-bench` or `fault-test glitch` is run)
    - `Dual SHA-256: PASS` and `RP2350 TRNG : PASS` (plus `RNG90` on 3-board units)
 
-### 1.2 Verify `.secret_bss` startup clearing across a warm SRAM-retaining reset
+### 1.2 Verify RNG90 wake/sleep compliance (`rng90-test`)
+
+On 3-board builds, verify the DS40002499A 3.2.1 wake sequence (Start ->
+matching device address `0x40` -> expected NACK -> Stop, t_PU wait, then
+`04 11 33 43` wake-token validation) across every wake path: cold power-up,
+repeated sleep/wake cycles, wake-while-already-awake, the production
+probe->Random boot path, consecutive keep-awake reads, and the NACK case
+(clean address NACK on an unoccupied address plus bus recovery).
+
+1. Power-cycle the entire stack (RP2350 + RNG90 add-on board), reconnect the
+   serial console, and run `rng90-test` **as the first command** so the first
+   sub-test exercises a true cold power-up wake:
+   ```text
+   rng90-test
+   ```
+2. Confirm every sub-test reports `PASS` and the summary reports
+   `RNG90-TEST PASS: PRESENT (0x40), 6/6 steps`:
+   ```text
+   Cold power-up wake : PASS (err=0)
+   Sleep->Wake x8     : PASS (8/8 woke, last err=0)
+   Wake while awake   : PASS (err=0)
+   Probe -> Random    : PASS (probe=1 err=0)
+   Keep-awake reads   : PASS (4/4)
+   NACK bus recovery  : PASS (write=-1, wake err=0)
+   ```
+   (`write=-1` is `PICO_ERROR_GENERIC`: the one-byte write to unoccupied
+   address `0x2A` NACKed cleanly instead of timing out, and the following
+   0x40 wake still behaved normally, proving the abort never wedges the
+   controller or bus.)
+3. On a 2-board build (no RNG90), `rng90-test` must instead verify the
+   fail-closed NACK path end-to-end: every wake/probe/Random fails cleanly
+   with `RNG90_NACK` (`err=-10`), nothing hangs, and the summary reports
+   `RNG90-TEST PASS: ABSENT (fail-closed NACK verified), 6/6 steps`.
+4. Any `FAIL` sub-test on 3-board hardware means Wake/Probe/Random is broken
+   and three-source mode will be unavailable (never silently degraded to
+   two-source XOR). Re-run after power-cycling before investigating wiring.
+
+### 1.3 Verify `.secret_bss` startup clearing across a warm SRAM-retaining reset
 
 On RP2350, SRAM retains its contents across warm resets. Verify that startup
  deterministically clears `.secret_bss` even when SRAM retains prior data:
@@ -65,7 +102,7 @@ On RP2350, SRAM retains its contents across warm resets. Verify that startup
    proving SRAM retained `.uninitialized_data` across the warm reset while
    `crt0.S` + `xorbit_early_security_init()` cleared `.secret_bss` to `0x00`.
 
-### 1.3 Exercise every CPU fault, RCP, & glitch-reset path on hardware
+### 1.4 Exercise every CPU fault, RCP, & glitch-reset path on hardware
 
 `pico-bench` exposes hardware fault triggers that seed non-zero sentinels
 into `.secret_bss`, the Core 0 stack (`SCRATCH_Y`), and the RP2350 hardware
@@ -149,7 +186,7 @@ Every word in `.secret_bss`, `SCRATCH_X`, and `SCRATCH_Y`, as well as `r0..r12`
 and `lr`, must read `0x00000000`, and `(RESETS_RESET & 0x02020010)` must equal
 `0x02020010`.
 
-### 1.4 Benchmark Glitch Detector stability across sensitivity levels 1..3
+### 1.5 Benchmark Glitch Detector stability across sensitivity levels 1..3
 
 Before provisioning `OTP_DATA_CRIT1.GLITCH_DETECTOR_SENS` on a production Pico 2
 unit, benchmark detector stability at 150 MHz across sensitivity levels 1..3
