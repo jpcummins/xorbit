@@ -57,6 +57,7 @@ if(XORBIT_BUILD_HOST_TESTS)
     set(XORBIT_HOST_TESTS
         test_sha256
         test_dice
+        test_dice_compat
         test_bip39
         test_rng90_proto
         test_combine

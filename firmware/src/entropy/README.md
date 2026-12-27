@@ -10,7 +10,7 @@ It has **zero dependencies** on `pico-sdk`, hardware peripherals, display driver
 - `zeroize.c` — Volatile + compiler-barrier memory wipe (`xorbit_zeroize`), constant-time comparison (`xorbit_ct_equal`), and RCP-hardened constant-time comparison (`xorbit_ct_equal_rbool`).
 - `sha256_sw.c` — Self-contained pure-C FIPS 180-4 SHA-256 implementation.
 - `sha256_verify.c` — Dual HW+SW SHA-256 cross-check abstraction. On RP2350, every SHA-256 is computed in both hardware (`0x400F8000`) and software (`sha256_sw.c`) and compared in constant time with RCP hardening; any mismatch fails closed (`XORBIT_ERR_SHA256_MISMATCH`).
-- `dice.c` — Validates raw ASCII `'1'..'6'` rolls (`>= 100` rolls, no prefix/newline, `printf '...' | sha256sum` compatible).
+- `dice.c` — Validates raw ASCII `'1'..'6'` rolls (`>= 100` rolls, no prefix/newline, `printf '...' | sha256sum` compatible). Identical roll strings yield identical 24-word mnemonics as Coldcard and SeedSigner (their published dice vectors are pinned by `tests/host/test_dice_compat.c`); unlike them, xorbit-pi enforces a hard 100-roll minimum (SeedSigner: 99; Coldcard: any count, warns below 99).
 - `trng_mix.c` — Domain-tagged SHA-256 conditioning of 4 × 192-bit (96 bytes) RP2350 `EHR_DATA` blocks: `SHA-256("xorbit-pi rp2350-trng v1" || ehr_bytes[0..95])`.
 - `combine.c` — Four strictly separated derivation entry points with zero silent fallback:
   - `xorbit_derive_2src()`: `dice_digest XOR rp2350_digest`
