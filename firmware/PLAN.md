@@ -5,8 +5,8 @@
 > supported displays, build targets, active fault/release hardening, and
 > [`docs/PROVISIONING.md`](docs/PROVISIONING.md)), see [`README.md`](README.md).
 > Remaining items marked *(planned)* below—such as
-> `tests/bench/capture_entropy.py` and `docs/SECURITY_MODEL.md`—are tracked for
-> Phase 4 and are not yet implemented.
+> `docs/SECURITY_MODEL.md`—are tracked for Phase 4 and are not yet
+> implemented.
 
 **Target Hardware:** Raspberry Pi Pico 2 (RP2350) + Waveshare Pico-LCD-1.14 (240×135 IPS) or Pico-LCD-1.3 (240×240 IPS), with optional xorbit-pi Rev A RNG90 Pass-Through Board (3-board upgrade)  
 **Hardware Reference:** `../hardware/xorbit-rng90` (`PROJECT_PLAN.md`, `HARDWARE_DESIGN.md`, `SCHEMATIC.md`)  
@@ -159,8 +159,9 @@ firmware/
 │   │   ├── test_combine.c         # 2-source, 3-source, dice-only, rng-only, and fail-closed fault-injection tests
 │   │   └── test_ux_view.c         # Viewport-adaptive UX layout tests (1.14" and 1.3")
 │   └── bench/
-│       └── capture_entropy.py     # (planned) Host script to capture trng-raw / trng-restart / rng90-raw / combined streams
+│       └── capture_entropy.py     # Host capture driver: trng-raw / trng-restart / rng90-raw / combined streams + PLAN.md tiers
 └── docs/
+    ├── BENCH_TESTING.md           # Plain-English guide to bench entropy capture and statistical result interpretation
     ├── SECURITY_MODEL.md          # (planned) Threat model, guarantees, and explicit limitations per mode
     └── PROVISIONING.md            # Hardware fault-path testing, Secure Boot signing & OTP debug-lockdown runbook
 ```

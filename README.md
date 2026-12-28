@@ -67,6 +67,15 @@ cd firmware
 ./docker/build.sh --verify   # Build twice from scratch and confirm identical SHA-256 hashes
 ```
 
+## Testing your hardware
+
+You can verify that your Pico 2 (and optional RNG90 add-on) is producing healthy
+randomness using the bench firmware and standard statistical test suites (`ent`,
+NIST SP 800-90B/800-22, and PractRand). See
+[`firmware/docs/BENCH_TESTING.md`](firmware/docs/BENCH_TESTING.md) for a
+step-by-step guide to flashing it, capturing entropy streams, and reading the
+results.
+
 ## Signing and verification
 
 Official `.uf2` binaries and `SHA256SUMS.txt` manifests come with detached GPG

@@ -43,6 +43,30 @@ cmake --build build-host
 ctest --test-dir build-host --output-on-failure
 ```
 
+### Bench entropy capture (`pico-bench` hardware)
+
+[`tests/bench/capture_entropy.py`](tests/bench/capture_entropy.py) drives the
+bench build's USB CDC CLI to capture raw entropy streams for `ent`, NIST
+SP 800-90B / 800-22, and PractRand analysis (see
+[`docs/BENCH_TESTING.md`](docs/BENCH_TESTING.md) for a step-by-step guide and
+how to interpret results, or [`PLAN.md`](PLAN.md) §5 for the validation spec).
+Stdlib-only, Linux/macOS host. The Pico's CDC port is auto-detected by its
+USB vendor ID (`2e8a`), skipping unrelated CDC devices; pass `--port` to
+override:
+
+```sh
+python3 tests/bench/capture_entropy.py selftest        # baseline + lockdown report
+python3 tests/bench/capture_entropy.py tier 1          # 1MB tiers; 2/3 for 16MB/64MB
+python3 tests/bench/capture_entropy.py trng-raw 64MB   # single stream
+```
+
+Each capture is written to `captures/` with a JSON sidecar (SHA-256, duration,
+rate, duplicate-block check). The bench CLI is fail-closed: a mid-stream
+TRNG/RNG90 error aborts the capture, the `xorbit_err_t` code is decoded into
+the report, and the partial stream is kept as `*.incomplete.bin`. If a capture
+won't start at all, `capture_entropy.py diag` probes the port and hexdumps
+exactly what the device sends back.
+
 ## Architecture
 
 - [`src/entropy/`](src/entropy/) — Self-contained, pure-C auditable entropy and
@@ -87,12 +111,20 @@ ctest --test-dir build-host --output-on-failure
 - [`src/apps/`](src/apps/) — `main_release.c` (production) and `main_bench.c`
   (USB CDC serial `selftest`, `rng90-test`, `lockdown`, `fault-test`, and raw
   entropy streaming CLI).
+- [`docs/BENCH_TESTING.md`](docs/BENCH_TESTING.md) — Plain-English guide to
+  flashing `pico-bench`, running entropy captures on your own device, and
+  interpreting `ent`, NIST SP 800-90B/800-22, and PractRand results.
 - [`docs/PROVISIONING.md`](docs/PROVISIONING.md) — Hardware fault-path testing
   (`pico-bench`), Secure Boot signing, OTP provisioning, and SWD debug lockdown
   verification runbook.
 - [`tests/host/`](tests/host/) — Host unit tests covering SHA-256, dice input,
   BIP-39 vectors, RNG90 framing/CRC-16, fail-closed derivation modes, and
   viewport-adaptive UX layouts.
+- [`tests/bench/capture_entropy.py`](tests/bench/capture_entropy.py) — Host
+  capture driver for the `pico-bench` USB CDC CLI: streams `trng-raw`,
+  `trng-restart`, `rng90-raw`, and `combined` output into files with JSON
+  sidecars, fail-closed `ERR` decoding, and duplicate-read checks, and runs
+  the PLAN.md §5 capture tiers with automatic RNG90 detection.
 - [`scripts/`](scripts/) — Maintainer GPG release signing (`sign.sh`) and
   isolated-keyring verification (`verify.sh`). See the root
   [`README.md`](../README.md#signing-and-verification) for usage.
@@ -100,5 +132,4 @@ ctest --test-dir build-host --output-on-failure
 ## Roadmap
 
 For the original design specification and remaining Phase 4 items (such as
-`docs/SECURITY_MODEL.md` and host bench capture scripts), see
-[`PLAN.md`](PLAN.md).
+`docs/SECURITY_MODEL.md`), see [`PLAN.md`](PLAN.md).
