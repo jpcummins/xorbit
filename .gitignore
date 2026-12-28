@@ -1,7 +1,8 @@
-# Firmware build output
+# Firmware build output & local bench captures
 **/build/
 **/build-*/
 **/dist/
+firmware/captures/
 *.o
 *.a
 *.elf
