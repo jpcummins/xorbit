@@ -114,9 +114,8 @@ exactly what the device sends back.
 - [`docs/BENCH_TESTING.md`](docs/BENCH_TESTING.md) — Plain-English guide to
   flashing `pico-bench`, running entropy captures on your own device, and
   interpreting `ent`, NIST SP 800-90B/800-22, and PractRand results.
-- [`docs/PROVISIONING.md`](docs/PROVISIONING.md) — Hardware fault-path testing
-  (`pico-bench`), Secure Boot signing, OTP provisioning, and SWD debug lockdown
-  verification runbook.
+- [`docs/PROVISIONING.md`](docs/PROVISIONING.md) — Guide to signing firmware
+  and locking down a Pico 2 with Secure Boot.
 - [`tests/host/`](tests/host/) — Host unit tests covering SHA-256, dice input,
   BIP-39 vectors, RNG90 framing/CRC-16, fail-closed derivation modes, and
   viewport-adaptive UX layouts.

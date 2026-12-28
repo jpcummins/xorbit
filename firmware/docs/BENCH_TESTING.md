@@ -284,6 +284,5 @@ picotool load -x dist/xorbit_release_lcd13.uf2   # or lcd114 (in BOOTSEL mode)
 When the Pico reboots, the LCD will light up with the xorbit UI and the USB
 data port will be held in hardware reset again.
 
-Want to go further and test hardware fault-wiping, RNG90 wake/sleep compliance
-(`rng90-test`), or lock down a production Pico 2 with Secure Boot? See
-[`PROVISIONING.md`](PROVISIONING.md).
+Want to lock down a Pico 2 with Secure Boot so it only runs firmware signed by
+your own key? See [`PROVISIONING.md`](PROVISIONING.md).
