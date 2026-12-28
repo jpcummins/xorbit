@@ -126,6 +126,14 @@ pico_sdk_init()
 # below __StackBottom for the 32-byte MPU stack guard and HardFault frame.
 add_compile_definitions(PICO_STACK_SIZE=0xC00)
 
+# Disable Pico SDK shared-IRQ handler chains so hardware_irq never emits
+# self-modifying Thumb trampolines (irq_handler_chain_slots) in SRAM .data,
+# which would fault under strict Cortex-M33 MPU SRAM W^X (XN=1) when
+# pico_stdio_usb handles USBCTRL_IRQ. With shared handlers disabled,
+# dcd_rp2040_irq registers exclusively in XIP Flash and pico_stdio_usb uses
+# its built-in 1 ms timer_task alarm.
+add_compile_definitions(PICO_DISABLE_SHARED_IRQ_HANDLERS=1)
+
 # Pure C auditable entropy core (host-buildable with zero SDK dependencies;
 # on RP2350 builds, links header-only hardware_rcp for CP7 fault-injection
 # hardening via src/entropy/xorbit_rcp.h).
@@ -241,6 +249,10 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
     target_include_directories(${BENCH_TGT} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_definitions(${BENCH_TGT} PRIVATE
         XORBIT_FIRMWARE_VERSION="${XORBIT_FIRMWARE_VERSION}"
+        # Raw binary entropy streams (trng-raw, trng-restart, rng90-raw, combined)
+        # go over stdout; disable pico_stdio CR/LF translation so 0x0A bytes are
+        # never expanded to 0x0D 0x0A.
+        PICO_STDIO_ENABLE_CRLF_SUPPORT=0
     )
     target_link_libraries(${BENCH_TGT} PRIVATE
         xorbit_entropy

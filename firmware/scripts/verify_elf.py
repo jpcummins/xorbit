@@ -51,6 +51,9 @@ REQUIRED_FAULT_SYMS = (
 FORBIDDEN_ALL_SYMS = (
     "__stack_chk_init",
     "panic",
+    "irq_handler_chain_slots",
+    "irq_handler_chain_first_slot",
+    "irq_handler_chain_remove_tail",
 )
 
 FORBIDDEN_RELEASE_SYMS = (
@@ -251,6 +254,23 @@ def verify_target(build_dir: str, tgt: str) -> None:
                 raise SystemExit(
                     f"{tgt}: executable CODE section {parts[1]} in SRAM (0x{vma:08x})"
                 )
+
+    # Catch executable Arm/Thumb code placed inside non-CODE SRAM sections
+    # (e.g. .data trampolines like Pico SDK's irq_handler_chain.S) via ELF
+    # mapping symbols ($t / $a).
+    spec_out = subprocess.check_output(
+        ["arm-none-eabi-nm", "--special-syms", elf], text=True
+    )
+    for line in spec_out.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            addr_s, _, name = parts
+            if name in ("$t", "$a") or name.startswith(("$t.", "$a.")):
+                addr = int(addr_s, 16)
+                if 0x20000000 <= addr < 0x20082000:
+                    raise SystemExit(
+                        f"{tgt}: executable code mapping symbol {name} in SRAM (0x{addr:08x})"
+                    )
 
     print(
         f"  [OK] {tgt}: .secret_bss=0x{sec_start:08x}..0x{sec_end:08x} (== __bss_end__), "
