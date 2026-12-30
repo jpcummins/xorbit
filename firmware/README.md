@@ -84,7 +84,9 @@ exactly what the device sends back.
   — Release & fault hardening:
   - USB and JTAG controllers permanently held in hardware reset
     (`RESETS_RESET_USBCTRL_BITS | RESETS_RESET_JTAG_BITS`) and `OTP_DEBUGEN`
-    cleared and locked (`OTP_DEBUGEN_LOCK`).
+    cleared and locked (`OTP_DEBUGEN_LOCK`) so software cannot re-enable debug
+    after OTP lockdown. *(Note: disabling SWD on a stock board still requires
+    blowing the permanent OTP fuses—see [`docs/PROVISIONING.md`](docs/PROVISIONING.md).)*
   - Strict SRAM W^X + 32-byte read-only Stack Guard via Cortex-M33 PMSAv8 MPU
     (`0x20000000..0x20081FFF` marked `XN`, plus hardware `MSPLIM` trapping)
     with all executable code kept in Flash.

@@ -31,6 +31,13 @@ The standard setup needs no custom parts and no soldering—just plug a Raspberr
 Pi Pico 2 (with headers) straight into a Waveshare Pico-LCD-1.14 (240×135) or
 Pico-LCD-1.3 (240×240).
 
+**Physical security note:** A stock (unlocked) Pico 2 is open to physical
+tampering—anyone with brief access can reflash it over USB (`BOOTSEL`) or
+attach a debug probe over SWD to read memory while it's running. Flashing the
+release firmware alone does not lock down SWD or `BOOTSEL`. To permanently
+enable Secure Boot and disable hardware debugging using the Pico 2's one-time
+fuses, see [`firmware/docs/PROVISIONING.md`](firmware/docs/PROVISIONING.md).
+
 ## Optional RNG90 Add-on board
 
 ![xorbit RNG90 Add-on Rev A board by itself (left) and sandwiched between the Raspberry Pi Pico 2 and Waveshare Pico-LCD-1.3 in the 3-board stack (right)](assets/xorbit-rng90.jpg)
@@ -42,10 +49,15 @@ over I2C (`GP4`/`GP5`, `3V3`).
 
 To be clear about what this buys you: **it doesn't strengthen the randomness**
 of the generated seed—XORing another source doesn't add entropy bits or make an
-already unpredictable output "more random." It only adds another independent
-source for defense in depth, so in 3-Source XOR mode your physical dice rolls,
-the RP2350 onboard TRNG, and the Microchip RNG90 would all have to fail or be
-compromised together.
+already unpredictable output "more random." It only protects against bad
+entropy sources, so your physical dice rolls, the RP2350 TRNG, and the RNG90
+would all have to fail together.
+
+That only covers the entropy sources, though. The **firmware and the RP2350
+chip are still a single point of failure**—bad firmware or a compromised chip
+can defeat all three sources at once. And in the XOR modes, there's no way to
+independently check that your dice were actually used; only Dice-Only seeds can
+be recomputed elsewhere.
 
 Unlike the standard 2-board build, this isn't an off-the-shelf part. You'll
 need to have the board fabricated (and solder the pass-through stacking headers,
@@ -69,12 +81,11 @@ cd firmware
 
 ## Testing your hardware
 
-You can verify that your Pico 2 (and optional RNG90 add-on) is producing healthy
-randomness using the bench firmware and standard statistical test suites (`ent`,
-NIST SP 800-90B/800-22, and PractRand). See
-[`firmware/docs/BENCH_TESTING.md`](firmware/docs/BENCH_TESTING.md) for a
-step-by-step guide to flashing it, capturing entropy streams, and reading the
-results.
+You can run hardware health checks on your Pico 2 (and optional RNG90 add-on)
+using the bench firmware and standard statistical test suites (`ent`,
+NIST SP 800-90B/800-22, and PractRand) to catch broken, biased, or miswired
+hardware. See [`firmware/docs/BENCH_TESTING.md`](firmware/docs/BENCH_TESTING.md)
+for a step-by-step guide (and what statistical tests can and can't prove).
 
 ## Signing and verification
 
@@ -86,6 +97,14 @@ signatures prefixed with my ([github.com/jpcummins](https://github.com/jpcummins
 ```text
 C87E 0824 01B3 B897 7AA2  02FF CFDD DD71 FE60 D6AB
 ```
+
+> **Verify the fingerprint out of band:** The public key file, the fingerprint
+> above, and `verify.sh` all live in this same GitHub repository. If this
+> GitHub account were compromised, an attacker could replace all three along
+> with the release files. Confirm the fingerprint from an independent source—for
+> example, it is also published at [jpc.fyi](https://jpc.fyi)—before trusting
+> it, or pass a fingerprint you've verified elsewhere via
+> `./scripts/verify.sh --key <FINGERPRINT>`.
 
 The easiest way to verify a download (or your own `dist/` folder) is with
 `verify.sh`, which checks GPG signatures and SHA-256 hashes in a throwaway

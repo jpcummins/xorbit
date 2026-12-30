@@ -3,3 +3,6 @@ dist
 build
 build-*
 captures
+*.pem
+*.key
+otp_bootkey.json

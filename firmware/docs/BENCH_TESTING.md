@@ -3,8 +3,16 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 
 You can test your own xorbit hardware to make sure its random-number chips are
-healthy and unpredictable. All you need is a Linux or macOS computer with
-Python 3 and a USB data cable.
+healthy—not broken, miswired, biased, or stuck in a repeating state. All you
+need is a Linux or macOS computer with Python 3 and a USB data cable.
+
+> **What these tests can (and can't) prove:** Statistical test suites only
+> catch *accidental* hardware failures and wiring bugs. They **cannot** prove a
+> generator is truly unpredictable or unbackdoored—a rigged cipher with a known
+> key would pass every test here—and they run on the separate bench firmware
+> rather than the release firmware. That's why xorbit's standard modes mix
+> hardware RNG output with your physical dice rolls instead of trusting any
+> chip on its own.
 
 ---
 
@@ -104,7 +112,7 @@ data. Pressing `Ctrl-C` is safe—the next run automatically resyncs.
 
 ---
 
-## Step 4: How to tell if it's actually random
+## Step 4: Reading the test results
 
 ### 1. Check the script's own summary first (no extra tools)
 - Every capture says **`PASS`** with exact byte counts (`1,048,576` for 1 MB,
@@ -126,7 +134,7 @@ ent captures/rng90_raw_1MB_*.bin   # 3-board only
   That's why xorbit always mixes 768 raw bits through SHA-256 to make 256 output
   bits. Use NIST SP 800-90B below to judge `trng_raw`.
 
-### 3. Real unpredictability & restart check with NIST SP 800-90B (Tier 1)
+### 3. Min-entropy & restart check with NIST SP 800-90B (Tier 1)
 ```sh
 ea_non_iid -i -a -v captures/trng_raw_1MB_*.bin 8
 ea_restart -n -v captures/trng_restart_1000x1000_*.bin 8 <H_I_from_above>

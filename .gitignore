@@ -12,6 +12,11 @@ firmware/captures/
 *.dis
 *.map
 
+# Local Secure Boot signing keys & OTP provisioning files
+*.pem
+*.key
+otp_bootkey.json
+
 # Local Python output
 **/__pycache__/
 *.py[cod]

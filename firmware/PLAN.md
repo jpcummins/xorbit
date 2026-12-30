@@ -188,7 +188,7 @@ To keep UX cleanly decoupled from crypto and drivers:
 |---|---|---|---|---|
 | `host-test` | N/A | N/A | No | Native C unit tests + ASan/UBSan on host |
 | `pico-bench` | USB CDC enabled | Enabled | **NEVER** | Hardware bring-up & serial entropy streaming on **unlocked dev Pico 2** |
-| `pico-release` | **Held in reset** (power-only) | **Disabled** | **Yes** (ECDSA secp256k1) | Single production firmware for **2-board and 3-board locked Pico 2** units |
+| `pico-release` | **Held in reset** (power-only) | **Disabled via OTP** *(JTAG held in reset & `OTP_DEBUGEN` locked in software; SWD requires OTP lockdown)* | **Optional / Prod** (ECDSA secp256k1 via [`PROVISIONING.md`](docs/PROVISIONING.md)) | Single production firmware for 2-board and 3-board Pico 2 units |
 
 ### Firmware-Level Hardening (`pico-release`)
 1. **USB Inert:** Never initialize TinyUSB/USB stdio; assert and hold `RESETS_RESET_USBCTRL_BITS` so the USB controller stays in hardware reset (USB port supplies 5V power only).
