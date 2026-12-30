@@ -110,6 +110,8 @@ void ux_view_mode_select(const ux_mode_select_vm_t *vm);
 void ux_view_rng_warning(void);
 void ux_view_dice_entry(const ux_dice_entry_vm_t *vm);
 void ux_view_confirm_dice_finish(const ux_mode_info_t *mode_info, size_t count);
+void ux_view_confirm_weak_dice(const ux_mode_info_t *mode_info, size_t count,
+                               xorbit_dice_quality_t quality);
 void ux_view_confirm_dice_abort(size_t count);
 void ux_view_generating(const ux_gen_vm_t *vm);
 void ux_view_mnemonic_page(const uint16_t word_indices[XORBIT_BIP39_WORD_COUNT],

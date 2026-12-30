@@ -122,9 +122,24 @@ xorbit_err_t xorbit_sha256_verify_digest(const uint8_t *data, size_t len,
  * Dice Entropy Validation & Dual-Verified SHA-256 (src/entropy/dice.c)
  * ========================================================================= */
 
+/* Advisory statistical quality result for user-entered dice rolls.
+ * Strictly advisory for UX warnings: xorbit_dice_hash_buffer() remains
+ * deterministic for all valid >=100 '1'..'6' inputs so on-device math
+ * verification with known test vectors continues to work. */
+typedef enum {
+    XORBIT_DICE_QUALITY_OK        = 0,
+    XORBIT_DICE_QUALITY_INVALID   = 1, /* NULL, < XORBIT_MIN_DICE_ROLLS, or non-'1'..'6' */
+    XORBIT_DICE_QUALITY_SKEWED    = 2, /* Missing face or face-frequency chi^2 > 26 */
+    XORBIT_DICE_QUALITY_PATTERNED = 3  /* Missing step delta or adjacent-step chi^2 > 26 */
+} xorbit_dice_quality_t;
+
 /* Validates >= 100 raw ASCII '1'..'6' rolls and computes Dual HW+SW SHA-256. */
 xorbit_err_t xorbit_dice_hash_buffer(const uint8_t *ascii_rolls, size_t len,
                                      uint8_t digest_out[XORBIT_SHA256_DIGEST_SIZE]);
+
+/* Advisory check for obviously skewed or patterned dice rolls (integer-only
+ * chi^2 > 26 on face counts and adjacent modular step deltas, p < 0.0001 each). */
+xorbit_dice_quality_t xorbit_dice_check_quality(const uint8_t *ascii_rolls, size_t len);
 
 /* =========================================================================
  * RP2350 TRNG Conditioning (src/entropy/trng_mix.c)

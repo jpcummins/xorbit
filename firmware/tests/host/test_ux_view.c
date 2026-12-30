@@ -193,7 +193,31 @@ static void exercise_viewport(int w, int h, uint8_t expected_wpp) {
     ux_view_dice_entry(&dvm);
     CHECK(count_non_bg_pixels(COL_BG) > 200U, "dice entry drew content");
 
+    static const ux_mode_info_t mode_dice = {
+        .id          = XORBIT_MODE_DICE_ONLY,
+        .short_label = "DICE",
+        .full_label  = "DICE-ONLY",
+        .title       = "Dice Only",
+        .badge       = "PURE D6",
+        .badge_style = UX_BADGE_INFO,
+        .sources     = "Sources: 100+ Dice -> SHA-256",
+        .desc        = {
+            "100% physical dice entropy.",
+            "",
+            ""
+        },
+        .desc_lines  = 1U,
+        .warning     = false
+    };
     ux_view_confirm_dice_finish(&mode_2src, 105U);
+    ux_view_confirm_weak_dice(&mode_dice, 100U, XORBIT_DICE_QUALITY_SKEWED);
+    CHECK(count_non_bg_pixels(COL_BG) > 200U, "weak dice warning (dice-only skewed) drew content");
+    ux_view_confirm_weak_dice(&mode_dice, 100U, XORBIT_DICE_QUALITY_PATTERNED);
+    CHECK(count_non_bg_pixels(COL_BG) > 200U, "weak dice warning (dice-only patterned) drew content");
+    ux_view_confirm_weak_dice(&mode_2src, 105U, XORBIT_DICE_QUALITY_SKEWED);
+    CHECK(count_non_bg_pixels(COL_BG) > 200U, "weak dice warning (2-src skewed) drew content");
+    ux_view_confirm_weak_dice(&mode_2src, 2048U, XORBIT_DICE_QUALITY_PATTERNED);
+    CHECK(count_non_bg_pixels(COL_BG) > 200U, "weak dice warning (2-src patterned) drew content");
     ux_view_confirm_dice_abort(42U);
 
     /* 5. Generating pipeline (5 steps) */

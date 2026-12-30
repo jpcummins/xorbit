@@ -309,6 +309,18 @@ static bool confirm_dice_finish(const ux_mode_info_t *mode_info, size_t count) {
     }
 }
 
+static bool confirm_weak_dice(const ux_mode_info_t *mode_info, size_t count,
+                              xorbit_dice_quality_t quality) {
+    ux_view_confirm_weak_dice(mode_info, count, quality);
+
+    for (;;) {
+        input_event_t ev = input_poll();
+        if (ev == INPUT_A_DOWN) return true;
+        if (ev == INPUT_B_DOWN) return false;
+        sleep_ms(5U);
+    }
+}
+
 static bool confirm_dice_abort(size_t count) {
     ux_view_confirm_dice_abort(count);
 
@@ -353,7 +365,11 @@ xorbit_err_t ux_collect_dice(xorbit_mode_t mode,
                     xorbit_rbool_t min_ok_rcp = xorbit_rcp_opaque_u32(min_ok);
                     if (count >= XORBIT_MIN_DICE_ROLLS) {
                         xorbit_rcp_btrue(min_ok_rcp);
-                        if (confirm_dice_finish(mode_info, count)) {
+                        xorbit_dice_quality_t quality = xorbit_dice_check_quality(rolls_out, count);
+                        bool confirmed = (quality == XORBIT_DICE_QUALITY_OK)
+                                             ? confirm_dice_finish(mode_info, count)
+                                             : confirm_weak_dice(mode_info, count, quality);
+                        if (confirmed) {
                             xorbit_rcp_btrue(xorbit_rbool_from_bool(count >= XORBIT_MIN_DICE_ROLLS));
                             *roll_count_out = count;
                             return XORBIT_OK;

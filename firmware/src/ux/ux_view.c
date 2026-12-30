@@ -592,6 +592,64 @@ void ux_view_confirm_dice_finish(const ux_mode_info_t *mode_info, size_t count) 
     display_flush();
 }
 
+void ux_view_confirm_weak_dice(const ux_mode_info_t *mode_info, size_t count,
+                               xorbit_dice_quality_t quality) {
+    viewport_t vp = get_viewport();
+    bool dice_only = (mode_info->id == XORBIT_MODE_DICE_ONLY);
+
+    uint16_t accent       = dice_only ? COL_RED : COL_AMBER;
+    uint16_t accent_light = dice_only ? COL_RED_LIGHT : COL_AMBER_LIGHT;
+    uint16_t card_bg      = dice_only ? COL_CARD_ERR : COL_CARD_WARN;
+    uint16_t div_col      = dice_only ? COL_DIV_ERR : COL_DIV_WARN1;
+    uint16_t line1_col    = dice_only ? COL_AMBER : COL_WHITE;
+
+    const char *hdr_title = dice_only ? "WARNING" : "WEAK DICE";
+    const char *reason    = (quality == XORBIT_DICE_QUALITY_SKEWED)
+                                ? "Rolls look heavily skewed."
+                                : "Rolls look patterned/repeated.";
+    const char *line1     = dice_only ? "Seed may be guessed & swept!"
+                                      : "Dice add weak/no entropy here.";
+    const char *line2     = dice_only ? "Roll real fair dice for funds."
+                                      : "Only chip RNG protects seed.";
+
+    gfx_clear(COL_BG);
+
+    char hdr_r[20];
+    snprintf(hdr_r, sizeof(hdr_r), "%u ROLLS", (unsigned)count);
+    gfx_draw_header(hdr_title, hdr_r, accent);
+
+    if (!vp.tall) {
+        gfx_fill_rect(6, 21, vp.w - 12, 95, card_bg);
+        gfx_stroke_rect(6, 21, vp.w - 12, 95, accent, 2);
+
+        gfx_draw_text_centered("WEAK DICE!", 27, accent, 2, 0, vp.w);
+        gfx_hline(16, 45, vp.w - 32, div_col);
+
+        gfx_draw_text_centered(reason, 52, accent_light, 1, 0, vp.w);
+        gfx_draw_text_centered(line1, 66, line1_col, 1, 0, vp.w);
+        gfx_draw_text_centered(line2, 79, COL_SLATE_300, 1, 0, vp.w);
+        gfx_draw_text_centered("B=BACK TO ROLLS  A=USE ANYWAY", 100, COL_AMBER, 1, 0, vp.w);
+    } else {
+        int card_y = vp.content_top + 9;
+        int card_h = vp.content_h - 18;
+        gfx_fill_rect(8, card_y, vp.w - 16, card_h, card_bg);
+        gfx_stroke_rect(8, card_y, vp.w - 16, card_h, accent, 2);
+
+        gfx_draw_text_centered("WEAK DICE!", card_y + 14, accent, 2, 0, vp.w);
+        gfx_hline(18, card_y + 38, vp.w - 36, div_col);
+
+        gfx_draw_text_centered(reason, card_y + 52, accent_light, 1, 0, vp.w);
+        gfx_draw_text_centered(line1, card_y + 72, line1_col, 1, 0, vp.w);
+        gfx_draw_text_centered(line2, card_y + 92, COL_SLATE_300, 1, 0, vp.w);
+        gfx_draw_text_centered("Press B to undo or re-roll.", card_y + 114, COL_SLATE_400, 1, 0, vp.w);
+        gfx_hline(18, card_y + card_h - 40, vp.w - 36, div_col);
+        gfx_draw_text_centered("PRESS A = USE ROLLS ANYWAY", card_y + card_h - 24, COL_AMBER, 1, 0, vp.w);
+    }
+
+    gfx_draw_footer("B:Back", "A:Use Anyway", accent_light);
+    display_flush();
+}
+
 void ux_view_confirm_dice_abort(size_t count) {
     viewport_t vp = get_viewport();
     gfx_clear(COL_BG);

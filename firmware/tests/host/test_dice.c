@@ -116,10 +116,172 @@ static void test_invalid_characters_and_nulls(void) {
     xorbit_sha256_set_hw_backend(NULL);
 }
 
+static uint64_t test_prng_next(uint64_t *state) {
+    uint64_t z = (*state += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+static uint8_t test_fair_d6(uint64_t *state) {
+    /* Rejection-sampled uniform 1..6 */
+    const uint64_t limit = UINT64_MAX - (UINT64_MAX % 6ULL);
+    for (;;) {
+        uint64_t v = test_prng_next(state);
+        if (v < limit) {
+            return (uint8_t)('1' + (v % 6ULL));
+        }
+    }
+}
+
+static void test_dice_quality_advisory(void) {
+    uint8_t buf[2048];
+    uint8_t digest[XORBIT_SHA256_DIGEST_SIZE];
+
+    /* Invalid inputs */
+    CHECK(xorbit_dice_check_quality(NULL, 100U) == XORBIT_DICE_QUALITY_INVALID,
+          "quality check rejects NULL");
+    memset(buf, '1', 100U);
+    CHECK(xorbit_dice_check_quality(buf, 99U) == XORBIT_DICE_QUALITY_INVALID,
+          "quality check rejects < 100 rolls");
+    buf[42] = '7';
+    CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_INVALID,
+          "quality check rejects invalid character");
+
+    /* 100x '1' (spamming A): flagged as SKEWED, yet still hashable for verification */
+    memset(buf, '1', 100U);
+    CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_SKEWED,
+          "100x '1' flagged as SKEWED");
+    CHECK(xorbit_dice_hash_buffer(buf, 100U, digest) == XORBIT_OK,
+          "hash_buffer still accepts 100x '1' deterministically");
+
+    /* Alternating 1212... */
+    for (size_t i = 0U; i < 100U; i++) {
+        buf[i] = (uint8_t)('1' + (i & 1U));
+    }
+    CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_SKEWED,
+          "1212... flagged as SKEWED");
+
+    /* Missing face ('6' never appears) */
+    for (size_t i = 0U; i < 100U; i++) {
+        buf[i] = (uint8_t)('1' + (i % 5U));
+    }
+    CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_SKEWED,
+          "missing face ('1'..'5' only) flagged as SKEWED");
+
+    /* Heavily loaded die: 45 ones + 11 of each 2..6 */
+    {
+        size_t pos = 0U;
+        for (size_t i = 0U; i < 45U; i++) buf[pos++] = '1';
+        for (uint8_t f = '2'; f <= '6'; f++) {
+            for (size_t i = 0U; i < 11U; i++) buf[pos++] = f;
+        }
+        CHECK(pos == 100U, "biased buffer length");
+        CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_SKEWED,
+              "heavily biased die flagged as SKEWED");
+    }
+
+    /* Repeating 123456... (flat face counts, constant +1 step): flagged as PATTERNED */
+    for (size_t i = 0U; i < 100U; i++) {
+        buf[i] = (uint8_t)('1' + (i % 6U));
+    }
+    CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_PATTERNED,
+          "123456... flagged as PATTERNED");
+    CHECK(xorbit_dice_hash_buffer(buf, 100U, digest) == XORBIT_OK,
+          "hash_buffer still accepts 123456... deterministically");
+
+    /* Reverse repeating 654321... */
+    for (size_t i = 0U; i < 100U; i++) {
+        buf[i] = (uint8_t)('6' - (i % 6U));
+    }
+    CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_PATTERNED,
+          "654321... flagged as PATTERNED");
+
+    /* Blocked runs (uniform face counts, almost all step=0) */
+    {
+        static const size_t RUN_LENS[6] = {17U, 17U, 17U, 17U, 16U, 16U};
+        size_t pos = 0U;
+        for (size_t f = 0U; f < 6U; f++) {
+            for (size_t k = 0U; k < RUN_LENS[f]; k++) {
+                buf[pos++] = (uint8_t)('1' + f);
+            }
+        }
+        CHECK(pos == 100U, "blocked runs length");
+        CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_PATTERNED,
+              "blocked runs flagged as PATTERNED");
+    }
+
+    /* Bouncing 123456654321... */
+    {
+        static const char BOUNCE[] = "123456654321";
+        for (size_t i = 0U; i < 100U; i++) {
+            buf[i] = (uint8_t)BOUNCE[i % 12U];
+        }
+        CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_PATTERNED,
+              "bouncing 123456654321... flagged as PATTERNED");
+    }
+
+    /* Zero consecutive repeats (human-faked non-repeating sequence) */
+    {
+        uint64_t rng = 0x123456789ABCDEF0ULL;
+        buf[0] = test_fair_d6(&rng);
+        for (size_t i = 1U; i < 100U; i++) {
+            uint8_t next;
+            do {
+                next = test_fair_d6(&rng);
+            } while (next == buf[i - 1U]);
+            buf[i] = next;
+        }
+        CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_PATTERNED,
+              "zero-repeat sequence flagged as PATTERNED");
+    }
+
+    /* Fair rolls followed by 100x '1' spam */
+    {
+        uint64_t rng = 0xCAFEBABE12345678ULL;
+        for (size_t i = 0U; i < 100U; i++) {
+            buf[i] = test_fair_d6(&rng);
+        }
+        memset(buf + 100U, '1', 100U);
+        CHECK(xorbit_dice_check_quality(buf, 200U) == XORBIT_DICE_QUALITY_SKEWED,
+              "100 fair rolls + 100x '1' spam flagged as SKEWED");
+    }
+
+    /* Fair simulated sessions at 100, 250, and 2048 rolls pass */
+    {
+        uint64_t rng = 0x0123456789ABCDEFULL;
+        for (size_t i = 0U; i < 2048U; i++) {
+            buf[i] = test_fair_d6(&rng);
+        }
+        CHECK(xorbit_dice_check_quality(buf, 100U) == XORBIT_DICE_QUALITY_OK,
+              "fair 100-roll sequence passes quality check");
+        CHECK(xorbit_dice_check_quality(buf, 250U) == XORBIT_DICE_QUALITY_OK,
+              "fair 250-roll sequence passes quality check");
+        CHECK(xorbit_dice_check_quality(buf, 2048U) == XORBIT_DICE_QUALITY_OK,
+              "fair 2048-roll sequence passes quality check");
+    }
+
+    /* False-positive rate check across 1,000 simulated fair 100-roll sessions */
+    {
+        uint64_t rng = 0xDEADBEEF00C0FFEEULL;
+        size_t flagged = 0U;
+        for (size_t s = 0U; s < 1000U; s++) {
+            for (size_t i = 0U; i < 100U; i++) {
+                buf[i] = test_fair_d6(&rng);
+            }
+            if (xorbit_dice_check_quality(buf, 100U) != XORBIT_DICE_QUALITY_OK) {
+                flagged++;
+            }
+        }
+        CHECK(flagged <= 3U, "fair 100-roll false-positive rate stays below 0.3%");
+    }
+}
+
 int main(void) {
     test_min_100_rolls_and_parity();
     test_over_100_rolls();
     test_invalid_characters_and_nulls();
+    test_dice_quality_advisory();
 
     if (g_failures != 0) {
         fprintf(stderr, "test_dice: %d failure(s)\n", g_failures);
