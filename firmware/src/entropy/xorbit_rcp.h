@@ -34,6 +34,12 @@
 #define XORBIT_HAS_RCP 0
 #endif
 
+/* The entropy library is compiled separately from the firmware executables, so
+ * a lost PICO_RP2350 definition would silently select the host helpers. */
+#if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE && !XORBIT_HAS_RCP
+#error "Device builds of the entropy core require RP2350 Arm (PICO_RP2350=1)"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

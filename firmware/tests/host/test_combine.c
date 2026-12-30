@@ -488,12 +488,94 @@ static void test_degenerate_hw_outputs_fail_closed(void) {
     CHECK(memcmp(out, zeros, sizeof(out)) == 0, "2-src wipes out on duplicate TRNG blocks");
 }
 
+/* Sources that fill their output buffer and only then report a failure. */
+static xorbit_err_t mock_trng_write_then_fail(uint8_t ehr_out[XORBIT_TRNG_RAW_BYTES]) {
+    g_trng_calls++;
+    fill_mock_trng_raw(ehr_out);
+    return XORBIT_ERR_TRNG_TIMEOUT;
+}
+
+static xorbit_err_t mock_rng90_write_then_fail(uint8_t rnd_out[XORBIT_RNG90_OUT_BYTES]) {
+    g_rng90_calls++;
+    fill_mock_rng90_out(rnd_out);
+    return XORBIT_ERR_RNG90_CRC;
+}
+
+typedef struct {
+    const char            *name;
+    bool                   three_source;
+    bool                   rng_only;
+    xorbit_trng_read_fn_t  trng_fn;
+    xorbit_rng90_read_fn_t rng90_fn;
+    xorbit_err_t           expected;
+    int                    trng_calls;
+    int                    rng90_calls;
+} source_fault_case_t;
+
+/* Each required source is called exactly once, its error is returned
+ * unchanged, no later source or step runs, and no mnemonic (in particular no
+ * 2-Source mnemonic from a failed 3-Source run) is left in the output. */
+static void test_source_faults_stop_generation(void) {
+    static const source_fault_case_t CASES[] = {
+        {"2-src TRNG fault", false, false, mock_trng_write_then_fail, NULL,
+         XORBIT_ERR_TRNG_TIMEOUT, 1, 0},
+        {"rng-only TRNG fault", false, true, mock_trng_write_then_fail, NULL,
+         XORBIT_ERR_TRNG_TIMEOUT, 1, 0},
+        {"3-src TRNG fault", true, false, mock_trng_write_then_fail, mock_rng90_read,
+         XORBIT_ERR_TRNG_TIMEOUT, 1, 0},
+        {"3-src RNG90 fault", true, false, mock_trng_read, mock_rng90_write_then_fail,
+         XORBIT_ERR_RNG90_CRC, 1, 1},
+        {"3-src both faults", true, false, mock_trng_write_then_fail, mock_rng90_write_then_fail,
+         XORBIT_ERR_TRNG_TIMEOUT, 1, 0},
+    };
+    uint8_t dice[100];
+    memset(dice, '2', sizeof(dice));
+    const uint16_t zeros[XORBIT_BIP39_WORD_COUNT] = {0};
+    g_trng_ret  = XORBIT_OK;
+    g_rng90_ret = XORBIT_OK;
+
+    for (size_t i = 0U; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+        const source_fault_case_t *c = &CASES[i];
+        uint16_t out[XORBIT_BIP39_WORD_COUNT];
+        progress_log_t plog;
+        memset(out, 0xEE, sizeof(out));
+        memset(&plog, 0, sizeof(plog));
+        g_trng_calls  = 0;
+        g_rng90_calls = 0;
+
+        xorbit_err_t err;
+        if (c->three_source) {
+            err = xorbit_derive_3src(dice, sizeof(dice), c->trng_fn, c->rng90_fn, out,
+                                     record_progress, &plog);
+        } else if (c->rng_only) {
+            err = xorbit_derive_rng_only(XORBIT_RNG_ONLY_CONSENT_TOKEN, c->trng_fn, out,
+                                         record_progress, &plog);
+        } else {
+            err = xorbit_derive_2src(dice, sizeof(dice), c->trng_fn, out, record_progress, &plog);
+        }
+
+        CHECK(err == c->expected, c->name);
+        CHECK(memcmp(out, zeros, sizeof(out)) == 0, c->name);
+        CHECK(g_trng_calls == c->trng_calls && g_rng90_calls == c->rng90_calls, c->name);
+        CHECK(plog.count > 0U && plog.statuses[plog.count - 1U] == XORBIT_STEP_FAIL, c->name);
+    }
+
+    /* Dice-only has no provider parameters; confirm it calls neither source. */
+    uint16_t out[XORBIT_BIP39_WORD_COUNT];
+    g_trng_calls  = 0;
+    g_rng90_calls = 0;
+    CHECK(xorbit_derive_dice_only(dice, sizeof(dice), out, NULL, NULL) == XORBIT_OK,
+          "dice-only succeeds");
+    CHECK(g_trng_calls == 0 && g_rng90_calls == 0, "dice-only calls no hardware source");
+}
+
 int main(void) {
     test_trng_conditioning_domain_tag();
     test_all_four_modes_exact_math();
     test_fail_closed_fault_injection();
     test_late_stage_sha256_fault_wipes_outputs();
     test_degenerate_hw_outputs_fail_closed();
+    test_source_faults_stop_generation();
 
     if (g_failures != 0) {
         fprintf(stderr, "test_combine: %d failure(s)\n", g_failures);

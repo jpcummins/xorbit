@@ -130,6 +130,9 @@ add_compile_options(
     "-fdebug-prefix-map=${PICO_SDK_PATH}=/pico-sdk"
 )
 
+# scripts/verify_rng.py checks the effective compile definitions per object.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 pico_sdk_init()
 
 # 3 KB Core 0 stack in 4 KB SCRATCH_Y (0x20081400..0x20082000), leaving 1 KB

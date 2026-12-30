@@ -35,6 +35,10 @@ four RP2350 targets into `firmware/dist/` with a `SHA256SUMS.txt` manifest:
 ./docker/build.sh --compare /path/to/release/SHA256SUMS.txt # Compare local build against a published release
 ```
 
+Every build also verifies which hardware RNG each release mode uses and that each
+UF2 matches its verified ELF, and fails otherwise (see
+[`docs/RNG_ASSURANCE.md`](docs/RNG_ASSURANCE.md)).
+
 `--verify` checks local build determinism only; to verify a published release
 binary against the source, check out the release tag and pass the release's
 verified `SHA256SUMS.txt` to `--compare`.
@@ -123,6 +127,8 @@ exactly what the device sends back.
 - [`docs/BENCH_TESTING.md`](docs/BENCH_TESTING.md) — Plain-English guide to
   flashing `pico-bench`, running entropy captures on your own device, and
   interpreting `ent`, NIST SP 800-90B/800-22, and PractRand results.
+- [`docs/RNG_ASSURANCE.md`](docs/RNG_ASSURANCE.md) — What the build proves about
+  RNG provider selection in release images, its limits, and the latest results.
 - [`docs/PROVISIONING.md`](docs/PROVISIONING.md) — Guide to signing firmware
   and locking down a Pico 2 with Secure Boot.
 - [`tests/host/`](tests/host/) — Host unit tests covering SHA-256, dice input,
@@ -133,7 +139,10 @@ exactly what the device sends back.
   `trng-restart`, `rng90-raw`, and `combined` output into files with JSON
   sidecars, fail-closed `ERR` decoding, and duplicate-read checks, and runs
   the PLAN.md §5 capture tiers with automatic RNG90 detection.
-- [`scripts/`](scripts/) — Maintainer GPG release signing (`sign.sh`) and
+- [`tests/verifier/`](tests/verifier/) — Regression tests for the RNG provider and
+  UF2 verifiers, using deliberately broken, non-flashable fixtures.
+- [`scripts/`](scripts/) — Build verifiers (`verify_elf.py`, `verify_rng.py`,
+  `verify_uf2.py`), maintainer GPG release signing (`sign.sh`) and
   isolated-keyring verification (`verify.sh`). See the root
   [`README.md`](../README.md#signing-and-verification) for usage.
 

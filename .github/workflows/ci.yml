@@ -42,9 +42,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Build and verify bit-for-bit reproducibility
+      # Also runs the verifier regression tests and, for both release targets,
+      # the RNG provider and UF2 payload checks.
+      - name: Test verifiers, verify release images, and check reproducibility
         working-directory: firmware
         run: ./docker/build.sh --verify
+
+      - name: Publish RNG verification reports
+        working-directory: firmware
+        run: cat dist/RNG_REPORT_*.md >> "$GITHUB_STEP_SUMMARY"
 
   lint-scripts:
     name: ShellCheck Scripts

@@ -12,6 +12,10 @@
 #include "hardware/timer.h"
 #include "pico/time.h"
 
+#if !defined(PICO_RP2350) || !PICO_RP2350 || !PICO_ON_DEVICE || defined(__riscv)
+#error "rp2350_trng.c requires an RP2350 Arm device build"
+#endif
+
 /* Sample counter: clk_sys ticks between consecutive ROSC samples.
  * Datasheet §12.12.2 notes low values (< 50) suffer frequent health-test
  * rejections on RP2350, and even >= 100 does not eliminate occasional

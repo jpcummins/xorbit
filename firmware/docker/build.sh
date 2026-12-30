@@ -24,6 +24,15 @@ else
     SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1735689600}"
 fi
 
+# Source revision recorded in the RNG verification reports
+SOURCE_REVISION="unknown"
+if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    SOURCE_REVISION="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
+    if [[ -n "$(git -C "${REPO_ROOT}" status --porcelain -- "${REPO_ROOT}")" ]]; then
+        SOURCE_REVISION="${SOURCE_REVISION} (plus uncommitted changes)"
+    fi
+fi
+
 # Guard against release tag / firmware version drift (e.g. tagging v0.3.0 while
 # CMakeLists.txt still declares an older XORBIT_FIRMWARE_VERSION).
 CMAKE_VERSION="$(sed -n 's/^set(XORBIT_FIRMWARE_VERSION "\([^"]*\)".*/\1/p' "${REPO_ROOT}/CMakeLists.txt" | head -n 1)"
@@ -121,10 +130,14 @@ docker build -t "${IMAGE_NAME}" -f "${SCRIPT_DIR}/Dockerfile" "${REPO_ROOT}"
 run_build() {
     local target_out="$1"
     mkdir -p "${target_out}"
-    rm -f "${target_out}"/*.asc
+    # Remove stale signatures, hashes, and reports first so a failed check never
+    # leaves an old manifest beside new binaries.
+    rm -f "${target_out}"/*.asc "${target_out}/SHA256SUMS.txt" "${target_out}"/RNG_REPORT_*.md
     docker run --rm \
         -u "$(id -u):$(id -g)" \
         -e "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}" \
+        -e "SOURCE_REVISION=${SOURCE_REVISION}" \
+        -e "PYTHONDONTWRITEBYTECODE=1" \
         -e "TZ=UTC" \
         -e "LC_ALL=C.UTF-8" \
         -v "${REPO_ROOT}:/src:ro" \
@@ -142,6 +155,9 @@ run_build() {
             cmake --build /tmp/build-host
             ctest --test-dir /tmp/build-host --output-on-failure
 
+            echo "==> [Container] Testing the RNG and UF2 verifiers (non-flashable fixtures)..."
+            python3 /src/tests/verifier/test_verify_rng.py
+
             echo "==> [Container] Building RP2350 firmware (lcd114 & lcd13: release + bench)..."
             cmake -S /src -B /tmp/build-pico -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release \
@@ -155,7 +171,7 @@ run_build() {
             )
             cmake --build /tmp/build-pico --target "${TARGETS[@]}"
 
-            echo "==> [Container] Verifying ELF fault-wipe vectors, .secret_bss startup clear, and SRAM W^X..."
+            echo "==> [Container] Verifying ELF fault-wipe vectors, .secret_bss startup clear, SRAM W^X, and release RNG providers..."
             python3 /src/scripts/verify_elf.py /tmp/build-pico "${TARGETS[@]}"
 
             for tgt in "${TARGETS[@]}"; do
@@ -163,6 +179,13 @@ run_build() {
                 cp "/tmp/build-pico/${tgt}.uf2" "/out/${tgt}.uf2"
                 cp "/tmp/build-pico/${tgt}.bin" "/out/${tgt}.bin"
             done
+
+            echo "==> [Container] Verifying UF2 flash payloads against the verified ELFs..."
+            python3 /src/scripts/verify_uf2.py \
+                --elf-dir /tmp/build-pico --uf2-dir /out --report-dir /out \
+                --revision "${SOURCE_REVISION}" \
+                --host-tests passed --verifier-tests passed \
+                "${TARGETS[@]}"
 
             cd /out
             sha256sum \

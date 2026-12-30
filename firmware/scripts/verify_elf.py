@@ -19,12 +19,19 @@
 #   6. RP2350 Redundancy Coprocessor (CP7 / p7) instructions are emitted in all
 #      critical security gates (derivation combiners, dual SHA-256 verification,
 #      TRNG driver, RNG90 response parser, and release hardening/main dispatch).
+#   7. On release targets, the RNG provider bound to each mnemonic mode is the
+#      approved hardware driver and is actually used (see verify_rng.py). The
+#      resolved bindings are written to <build_dir>/<target>.rng.json.
 
+import json
 import os
 import re
 import struct
 import subprocess
 import sys
+
+from elf_image import ImageError
+from verify_rng import RngError, verify_release_rng
 
 REQUIRED_FAULT_SYMS = (
     "isr_nmi",
@@ -278,6 +285,21 @@ def verify_target(build_dir: str, tgt: str) -> None:
     )
 
 
+def verify_rng(build_dir: str, tgt: str) -> None:
+    result_path = os.path.join(build_dir, f"{tgt}.rng.json")
+    if os.path.exists(result_path):
+        os.remove(result_path)
+    try:
+        result = verify_release_rng(build_dir, tgt)
+    except (RngError, ImageError) as exc:
+        raise SystemExit(f"RNG verification failed: {exc}") from exc
+    with open(result_path, "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=2)
+    for mode, info in result["modes"].items():
+        print(f"  [OK] {tgt}: {mode} -> {info['combiner']}("
+              f"{', '.join(info['providers']) or 'no hardware RNG'})")
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         print(f"Usage: {sys.argv[0]} <build_dir> <target> [<target>...]", file=sys.stderr)
@@ -285,6 +307,8 @@ def main() -> int:
     build_dir = sys.argv[1]
     for tgt in sys.argv[2:]:
         verify_target(build_dir, tgt)
+        if "_release_" in tgt:
+            verify_rng(build_dir, tgt)
     return 0
 
 
