@@ -24,13 +24,20 @@ requires a healthy RNG90 and fails closed without falling back.
 
 ### Reproducible Docker build (recommended)
 
-Runs the native host unit tests under ASan + UBSan and builds all four RP2350
-targets into `firmware/dist/` with a `SHA256SUMS.txt` manifest:
+The Docker builder pins the Debian base image digest, Apt snapshot and toolchain
+package versions, and exact commit SHAs for `pico-sdk`, its submodules, and
+`picotool`. It runs the native host unit tests under ASan + UBSan and builds all
+four RP2350 targets into `firmware/dist/` with a `SHA256SUMS.txt` manifest:
 
 ```sh
-./docker/build.sh            # Host tests + RP2350 firmware builds
-./docker/build.sh --verify   # Run two clean builds and confirm identical SHA-256 hashes
+./docker/build.sh                                           # Host tests + RP2350 firmware builds
+./docker/build.sh --verify                                  # Build twice locally to check determinism
+./docker/build.sh --compare /path/to/release/SHA256SUMS.txt # Compare local build against a published release
 ```
+
+`--verify` checks local build determinism only; to verify a published release
+binary against the source, check out the release tag and pass the release's
+verified `SHA256SUMS.txt` to `--compare`.
 
 ### Native host unit tests (no Pico SDK required)
 

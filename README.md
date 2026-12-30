@@ -31,12 +31,11 @@ The standard setup needs no custom parts and no soldering—just plug a Raspberr
 Pi Pico 2 (with headers) straight into a Waveshare Pico-LCD-1.14 (240×135) or
 Pico-LCD-1.3 (240×240).
 
-**Physical security note:** A stock (unlocked) Pico 2 is open to physical
-tampering—anyone with brief access can reflash it over USB (`BOOTSEL`) or
-attach a debug probe over SWD to read memory while it's running. Flashing the
-release firmware alone does not lock down SWD or `BOOTSEL`. To permanently
-enable Secure Boot and disable hardware debugging using the Pico 2's one-time
-fuses, see [`firmware/docs/PROVISIONING.md`](firmware/docs/PROVISIONING.md).
+Out of the box, a stock Pico 2 is unlocked: anyone who gets their hands on it
+for a minute can reflash it over USB or hook up a debug probe to read memory
+while it's running. Just flashing xorbit doesn't lock that down—if you want to
+permanently turn on Secure Boot and disable debugging, follow
+[`firmware/docs/PROVISIONING.md`](firmware/docs/PROVISIONING.md).
 
 ## Optional RNG90 Add-on board
 
@@ -71,21 +70,27 @@ are covered in
 
 ## Build
 
-Builds are reproducible:
+Builds run inside a locked-down Docker container with pinned compiler packages,
+Pico SDK, and `picotool` versions so anyone can rebuild the same binaries:
 
 ```sh
 cd firmware
-./docker/build.sh            # Run host unit tests and build RP2350 firmware
-./docker/build.sh --verify   # Build twice from scratch and confirm identical SHA-256 hashes
+./docker/build.sh                                           # Run tests and build the firmware
+./docker/build.sh --verify                                  # Build twice locally to make sure hashes match
+./docker/build.sh --compare /path/to/release/SHA256SUMS.txt # Check that your build matches a published release
 ```
+
+`--verify` just checks that your own machine gets the same result twice. To
+confirm a published release matches the source code, check out that release's
+tag and pass its verified `SHA256SUMS.txt` to `--compare`.
 
 ## Testing your hardware
 
-You can run hardware health checks on your Pico 2 (and optional RNG90 add-on)
-using the bench firmware and standard statistical test suites (`ent`,
-NIST SP 800-90B/800-22, and PractRand) to catch broken, biased, or miswired
-hardware. See [`firmware/docs/BENCH_TESTING.md`](firmware/docs/BENCH_TESTING.md)
-for a step-by-step guide (and what statistical tests can and can't prove).
+You can check your Pico 2 (and optional RNG90 add-on) for broken, biased, or
+miswired hardware using the bench firmware and standard test suites (`ent`,
+NIST SP 800-90B/800-22, and PractRand). See
+[`firmware/docs/BENCH_TESTING.md`](firmware/docs/BENCH_TESTING.md) for a
+step-by-step guide—and a quick note on what randomness tests can and can't prove.
 
 ## Signing and verification
 
@@ -98,12 +103,11 @@ signatures prefixed with my ([github.com/jpcummins](https://github.com/jpcummins
 C87E 0824 01B3 B897 7AA2  02FF CFDD DD71 FE60 D6AB
 ```
 
-> **Verify the fingerprint out of band:** The public key file, the fingerprint
-> above, and `verify.sh` all live in this same GitHub repository. If this
-> GitHub account were compromised, an attacker could replace all three along
-> with the release files. Confirm the fingerprint from an independent source—for
-> example, it is also published at [jpc.fyi](https://jpc.fyi)—before trusting
-> it, or pass a fingerprint you've verified elsewhere via
+> **Double-check the fingerprint somewhere else:** The key file, the fingerprint
+> above, and `verify.sh` all live in this same GitHub repo—so if my GitHub
+> account were ever hijacked, someone could swap all three along with the
+> downloads. Check the fingerprint on an independent site first (it's also
+> listed at [jpc.fyi](https://jpc.fyi)), or pass it directly with
 > `./scripts/verify.sh --key <FINGERPRINT>`.
 
 The easiest way to verify a download (or your own `dist/` folder) is with

@@ -3,17 +3,18 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Usage:
-#   ./docker/build.sh                     # Build Docker image (if needed), run host tests, build RP2350 UF2s
-#   ./docker/build.sh --verify            # Also run a second clean build and verify bit-for-bit identical SHA-256
-#   ./docker/build.sh --sign              # Also GPG-sign SHA256SUMS.txt and .uf2 binaries on the host
-#   ./docker/build.sh --verify --sign     # Verify reproducibility first, then GPG-sign artifacts
+#   ./docker/build.sh                          # Build Docker image (if needed), run host tests, build RP2350 UF2s
+#   ./docker/build.sh --verify                 # Run a second clean build locally to check build determinism
+#   ./docker/build.sh --compare <MANIFEST|DIR> # Compare local build hashes against a published release SHA256SUMS.txt
+#   ./docker/build.sh --sign                   # Also GPG-sign SHA256SUMS.txt and .uf2 binaries on the host
+#   ./docker/build.sh --verify --sign          # Check local determinism first, then GPG-sign artifacts
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-IMAGE_NAME="xorbit-pi-builder:2.1.1"
+IMAGE_NAME="xorbit-pi-builder:2.1.1-20261123"
 OUT_DIR="${REPO_ROOT}/dist"
 
 # Deterministic timestamp: use HEAD commit timestamp if in a git repo, else fixed epoch
@@ -46,11 +47,28 @@ fi
 VERIFY_REPRO=0
 SIGN_ARTIFACTS=0
 GPG_KEY_ARG=""
+COMPARE_TARGET=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --verify)
             VERIFY_REPRO=1
+            shift
+            ;;
+        --compare)
+            if [[ $# -lt 2 || -z "$2" ]]; then
+                echo "Error: --compare requires a SHA256SUMS.txt file or release directory" >&2
+                exit 1
+            fi
+            COMPARE_TARGET="$2"
+            shift 2
+            ;;
+        --compare=*)
+            COMPARE_TARGET="${1#*=}"
+            if [[ -z "${COMPARE_TARGET}" ]]; then
+                echo "Error: --compare requires a non-empty path" >&2
+                exit 1
+            fi
             shift
             ;;
         --sign)
@@ -74,7 +92,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         -h|--help)
-            echo "Usage: $0 [--verify] [--sign] [--gpg-key <FINGERPRINT>]"
+            echo "Usage: $0 [--verify] [--compare <SHA256SUMS.txt|DIR>] [--sign] [--gpg-key <FINGERPRINT>]"
             exit 0
             ;;
         *)
@@ -83,6 +101,19 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+COMPARE_MANIFEST=""
+if [[ -n "${COMPARE_TARGET}" ]]; then
+    if [[ -d "${COMPARE_TARGET}" ]]; then
+        COMPARE_MANIFEST="${COMPARE_TARGET}/SHA256SUMS.txt"
+    else
+        COMPARE_MANIFEST="${COMPARE_TARGET}"
+    fi
+    if [[ ! -f "${COMPARE_MANIFEST}" ]]; then
+        echo "Error: Release manifest not found: ${COMPARE_MANIFEST}" >&2
+        exit 1
+    fi
+fi
 
 echo "==> Building Docker builder image (${IMAGE_NAME})..."
 docker build -t "${IMAGE_NAME}" -f "${SCRIPT_DIR}/Dockerfile" "${REPO_ROOT}"
@@ -148,17 +179,56 @@ echo "==> Running deterministic build (SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH})..
 run_build "${OUT_DIR}"
 
 if [[ "${VERIFY_REPRO}" -eq 1 ]]; then
-    echo "==> Verifying bit-for-bit reproducibility with second clean container build..."
+    echo "==> Checking local build determinism with a second clean container build..."
     VERIFY_DIR="$(mktemp -d)"
     trap 'rm -rf "${VERIFY_DIR}"' EXIT
     run_build "${VERIFY_DIR}"
 
     if diff -u "${OUT_DIR}/SHA256SUMS.txt" "${VERIFY_DIR}/SHA256SUMS.txt"; then
-        echo "==> REPRODUCIBILITY CHECK PASSED: Both independent builds are bit-for-bit identical!"
+        echo "==> LOCAL DETERMINISM CHECK PASSED: Both clean builds are bit-for-bit identical!"
+        echo "    (To verify a published release, compare against its signed SHA256SUMS.txt with --compare.)"
     else
-        echo "==> REPRODUCIBILITY CHECK FAILED: Output hashes differ!" >&2
+        echo "==> LOCAL DETERMINISM CHECK FAILED: Output hashes differ!" >&2
         exit 1
     fi
+fi
+
+if [[ -n "${COMPARE_MANIFEST}" ]]; then
+    echo "==> Comparing local build against release manifest: ${COMPARE_MANIFEST}"
+    COMPARE_COUNT=0
+    COMPARE_FAIL=0
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        [[ -z "${line}" ]] && continue
+        if [[ ! "${line}" =~ ^([0-9a-fA-F]{64})\ [\ \*]([A-Za-z0-9._-]+)$ ]]; then
+            echo "Error: Malformed entry in ${COMPARE_MANIFEST}: '${line}'" >&2
+            exit 1
+        fi
+        rel_hash="$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')"
+        rel_name="${BASH_REMATCH[2]}"
+        local_line="$(awk -v n="${rel_name}" '$2 == n { print tolower($1) }' "${OUT_DIR}/SHA256SUMS.txt")"
+        if [[ -z "${local_line}" ]]; then
+            echo "  [FAIL] ${rel_name}: missing from local build ${OUT_DIR}/SHA256SUMS.txt" >&2
+            COMPARE_FAIL=1
+        elif [[ "${local_line}" != "${rel_hash}" ]]; then
+            echo "  [FAIL] ${rel_name}: SHA-256 mismatch!" >&2
+            echo "         Release: ${rel_hash}" >&2
+            echo "         Local:   ${local_line}" >&2
+            COMPARE_FAIL=1
+        else
+            echo "  [OK]   ${rel_name} (${local_line})"
+        fi
+        COMPARE_COUNT=$((COMPARE_COUNT + 1))
+    done < "${COMPARE_MANIFEST}"
+
+    if [[ "${COMPARE_COUNT}" -eq 0 ]]; then
+        echo "Error: Release manifest is empty: ${COMPARE_MANIFEST}" >&2
+        exit 1
+    fi
+    if [[ "${COMPARE_FAIL}" -ne 0 ]]; then
+        echo "==> RELEASE COMPARISON FAILED: Local build does not match ${COMPARE_MANIFEST}!" >&2
+        exit 1
+    fi
+    echo "==> RELEASE COMPARISON PASSED: All ${COMPARE_COUNT} file(s) in ${COMPARE_MANIFEST} match your local build!"
 fi
 
 if [[ "${SIGN_ARTIFACTS}" -eq 1 ]]; then
