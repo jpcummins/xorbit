@@ -126,6 +126,29 @@ if [[ ! -f "${MANIFEST}" ]]; then
     exit 1
 fi
 
+# Guard against version drift between git tags, CMakeLists.txt, and built binaries
+CMAKE_VERSION="$(sed -n 's/^set(XORBIT_FIRMWARE_VERSION "\([^"]*\)".*/\1/p' "${FIRMWARE_ROOT}/CMakeLists.txt" | head -n 1)"
+CMAKE_BETA="$(sed -n 's/^option(XORBIT_BETA_BUILD "[^"]*" \([A-Za-z0-9]*\)).*/\1/p' "${FIRMWARE_ROOT}/CMakeLists.txt" | head -n 1)"
+if [[ -z "${CMAKE_VERSION}" ]]; then
+    echo "Error: Could not read XORBIT_FIRMWARE_VERSION from ${FIRMWARE_ROOT}/CMakeLists.txt" >&2
+    exit 1
+fi
+EXPECTED_DISPLAY_VERSION="${CMAKE_VERSION}"
+if [[ "${CMAKE_BETA}" == "ON" ]]; then
+    EXPECTED_DISPLAY_VERSION="${CMAKE_VERSION}-beta"
+fi
+if git -C "${MONOREPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    while IFS= read -r head_tag; do
+        [[ -z "${head_tag}" ]] && continue
+        tag_ver="${head_tag#v}"
+        tag_ver="${tag_ver%-beta}"
+        if [[ "${tag_ver}" != "${CMAKE_VERSION}" ]]; then
+            echo "Error: Git tag '${head_tag}' on HEAD does not match XORBIT_FIRMWARE_VERSION ('${CMAKE_VERSION}') in firmware/CMakeLists.txt!" >&2
+            exit 1
+        fi
+    done < <(git -C "${MONOREPO_ROOT}" tag --points-at HEAD 'v*')
+fi
+
 compute_sha256() {
     local file="$1"
     if command -v sha256sum >/dev/null 2>&1; then
@@ -167,6 +190,12 @@ while IFS= read -r line || [[ -n "${line}" ]]; do
     MANIFEST_COUNT=$((MANIFEST_COUNT + 1))
     if [[ "${artifact_name}" == *.uf2 ]]; then
         UF2_TARGETS+=("${artifact_name}")
+    elif [[ "${artifact_name}" == *.bin ]]; then
+        if ! grep -qaF "${EXPECTED_DISPLAY_VERSION}" "${artifact_path}"; then
+            echo "Error: ${artifact_name} does not contain expected version string '${EXPECTED_DISPLAY_VERSION}'!" >&2
+            echo "       Rebuild firmware before signing so binary metadata matches firmware/CMakeLists.txt." >&2
+            exit 1
+        fi
     fi
 done < "${MANIFEST}"
 

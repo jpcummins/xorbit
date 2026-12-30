@@ -23,6 +23,26 @@ else
     SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1735689600}"
 fi
 
+# Guard against release tag / firmware version drift (e.g. tagging v0.3.0 while
+# CMakeLists.txt still declares an older XORBIT_FIRMWARE_VERSION).
+CMAKE_VERSION="$(sed -n 's/^set(XORBIT_FIRMWARE_VERSION "\([^"]*\)".*/\1/p' "${REPO_ROOT}/CMakeLists.txt" | head -n 1)"
+if [[ -z "${CMAKE_VERSION}" ]]; then
+    echo "Error: Could not read XORBIT_FIRMWARE_VERSION from ${REPO_ROOT}/CMakeLists.txt" >&2
+    exit 1
+fi
+if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    while IFS= read -r head_tag; do
+        [[ -z "${head_tag}" ]] && continue
+        tag_ver="${head_tag#v}"
+        tag_ver="${tag_ver%-beta}"
+        if [[ "${tag_ver}" != "${CMAKE_VERSION}" ]]; then
+            echo "Error: Git tag '${head_tag}' on HEAD does not match XORBIT_FIRMWARE_VERSION ('${CMAKE_VERSION}') in firmware/CMakeLists.txt!" >&2
+            echo "       Update XORBIT_FIRMWARE_VERSION in firmware/CMakeLists.txt before building a tagged release." >&2
+            exit 1
+        fi
+    done < <(git -C "${REPO_ROOT}" tag --points-at HEAD 'v*')
+fi
+
 VERIFY_REPRO=0
 SIGN_ARTIFACTS=0
 GPG_KEY_ARG=""

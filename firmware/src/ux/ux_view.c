@@ -17,7 +17,11 @@
 #include <string.h>
 
 #ifndef XORBIT_FIRMWARE_VERSION
-#define XORBIT_FIRMWARE_VERSION "0.1.0"
+#define XORBIT_FIRMWARE_VERSION "0.3.0-beta"
+#endif
+
+#ifndef XORBIT_BETA_BUILD
+#define XORBIT_BETA_BUILD 1
 #endif
 
 /* =========================================================================
@@ -118,11 +122,22 @@ void ux_view_boot_splash(void) {
 
     if (!vp.tall) {
         gfx_stroke_rect(6, 6, vp.w - 12, vp.h - 12, COL_BORDER, 2);
+#if XORBIT_BETA_BUILD
+        gfx_draw_text_centered("xorbit", 16, COL_CYAN, 3, 0, vp.w);
+        gfx_hline(44, 43, vp.w - 88, COL_DIV_BLUE1);
+        gfx_draw_text_centered("24-WORD BIP39 GENERATOR", 50, COL_WHITE, 1, 0, vp.w);
+        gfx_draw_text_centered("AIRGAPPED  *  FAIL-CLOSED", 62, COL_SLATE_300, 1, 0, vp.w);
+        gfx_fill_rect(18, 76, vp.w - 36, 18, COL_CARD_WARN);
+        gfx_stroke_rect(18, 76, vp.w - 36, 18, COL_AMBER, 1);
+        gfx_draw_text_centered("BETA - NOT FOR REAL FUNDS", 82, COL_AMBER_LIGHT, 1, 0, vp.w);
+        gfx_draw_text_centered(ver_line, 108, COL_AMBER, 1, 0, vp.w);
+#else
         gfx_draw_text_centered("xorbit", 24, COL_CYAN, 3, 0, vp.w);
         gfx_hline(44, 52, vp.w - 88, COL_DIV_BLUE1);
         gfx_draw_text_centered("24-WORD BIP39 GENERATOR", 62, COL_WHITE, 1, 0, vp.w);
         gfx_draw_text_centered("AIRGAPPED  *  FAIL-CLOSED", 76, COL_SLATE_300, 1, 0, vp.w);
         gfx_draw_text_centered(ver_line, 108, COL_SLATE_500, 1, 0, vp.w);
+#endif
     } else {
         int cy = vp.h / 2;
         int logo_scale = (gfx_measure_text("xorbit", 4) <= vp.w - 32) ? 4 : 3;
@@ -136,9 +151,58 @@ void ux_view_boot_splash(void) {
                                COL_WHITE, 1, 0, vp.w);
         gfx_draw_text_centered("AIRGAPPED  *  FAIL-CLOSED", logo_y + logo_h + 42,
                                COL_SLATE_300, 1, 0, vp.w);
+#if XORBIT_BETA_BUILD
+        int pill_y = logo_y + logo_h + 62;
+        gfx_fill_rect(18, pill_y, vp.w - 36, 24, COL_CARD_WARN);
+        gfx_stroke_rect(18, pill_y, vp.w - 36, 24, COL_AMBER, 1);
+        gfx_draw_text_centered("BETA - NOT FOR REAL FUNDS", pill_y + 8,
+                               COL_AMBER_LIGHT, 1, 0, vp.w);
+        gfx_draw_text_centered(ver_line, vp.h - 36, COL_AMBER, 1, 0, vp.w);
+#else
         gfx_draw_text_centered(ver_line, vp.h - 36, COL_SLATE_500, 1, 0, vp.w);
+#endif
     }
 
+    display_flush();
+}
+
+/* =========================================================================
+ * 1a. BOOT-TIME BETA SOFTWARE NOTICE
+ * ========================================================================= */
+
+void ux_view_beta_warning(void) {
+    viewport_t vp = get_viewport();
+    gfx_clear(COL_BG);
+    gfx_draw_header("BETA SOFTWARE", XORBIT_FIRMWARE_VERSION, COL_AMBER);
+
+    if (!vp.tall) {
+        gfx_fill_rect(6, 21, vp.w - 12, 95, COL_CARD_WARN);
+        gfx_stroke_rect(6, 21, vp.w - 12, 95, COL_AMBER, 2);
+
+        gfx_draw_text_centered("BETA SOFTWARE", 27, COL_AMBER, 2, 0, vp.w);
+        gfx_hline(16, 45, vp.w - 32, COL_DIV_WARN1);
+
+        gfx_draw_text_centered("Not audited for real funds.", 52, COL_AMBER_LIGHT, 1, 0, vp.w);
+        gfx_draw_text_centered("Only use if you reviewed and", 66, COL_SLATE_200, 1, 0, vp.w);
+        gfx_draw_text_centered("trust the source and build.", 78, COL_SLATE_200, 1, 0, vp.w);
+        gfx_draw_text_centered("PRESS A TO CONTINUE", 99, COL_AMBER, 1, 0, vp.w);
+    } else {
+        int card_y = vp.content_top + 9;
+        int card_h = vp.content_h - 18;
+        gfx_fill_rect(8, card_y, vp.w - 16, card_h, COL_CARD_WARN);
+        gfx_stroke_rect(8, card_y, vp.w - 16, card_h, COL_AMBER, 2);
+
+        gfx_draw_text_centered("BETA SOFTWARE", card_y + 14, COL_AMBER, 2, 0, vp.w);
+        gfx_hline(18, card_y + 38, vp.w - 36, COL_DIV_WARN1);
+
+        gfx_draw_text_centered("Not audited for real funds.", card_y + 54, COL_AMBER_LIGHT, 1, 0, vp.w);
+        gfx_draw_text_centered("Only use if you reviewed and", card_y + 78, COL_SLATE_200, 1, 0, vp.w);
+        gfx_draw_text_centered("trust the source and build.", card_y + 94, COL_SLATE_200, 1, 0, vp.w);
+        gfx_hline(18, card_y + card_h - 42, vp.w - 36, COL_DIV_WARN1);
+        gfx_draw_text_centered("PRESS A TO CONTINUE", card_y + card_h - 26, COL_AMBER, 1, 0, vp.w);
+    }
+
+    gfx_draw_footer("B:Wipe & Halt", "A:Continue", COL_AMBER_LIGHT);
     display_flush();
 }
 

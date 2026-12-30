@@ -28,14 +28,23 @@
  * Mode Descriptor Table
  * ========================================================================= */
 
+#ifndef XORBIT_BETA_BUILD
+#define XORBIT_BETA_BUILD 1
+#endif
+
 static const ux_mode_info_t ALL_MODES[4] = {
     {
         .id          = XORBIT_MODE_2SRC,
         .short_label = "2-SRC",
         .full_label  = "2-SOURCE XOR",
         .title       = "2-Source XOR",
+#if XORBIT_BETA_BUILD
+        .badge       = "2-BOARD",
+        .badge_style = UX_BADGE_INFO,
+#else
         .badge       = "DEFAULT",
         .badge_style = UX_BADGE_GOOD,
+#endif
         .sources     = "Sources: 100+ Dice " UX_CHAR_XOR " RP2350",
         .desc        = {
             "Standard 2-board Pico 2 setup.",
@@ -152,6 +161,21 @@ void ux_show_boot_splash(void) {
         if (ev == INPUT_A_DOWN || ev == INPUT_B_DOWN || ev == INPUT_PRESS ||
             ev == INPUT_LEFT || ev == INPUT_RIGHT || ev == INPUT_UP || ev == INPUT_DOWN) {
             break;
+        }
+        sleep_ms(5U);
+    }
+}
+
+bool ux_confirm_beta_warning(void) {
+    ux_view_beta_warning();
+
+    for (;;) {
+        input_event_t ev = input_poll();
+        if (ev == INPUT_B_DOWN) {
+            return false;
+        }
+        if (ev == INPUT_A_DOWN) {
+            return true;
         }
         sleep_ms(5U);
     }

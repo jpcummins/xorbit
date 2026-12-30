@@ -31,6 +31,10 @@
 #include "security/secret_mem.h"
 #include "ux/ux_interface.h"
 
+#ifndef XORBIT_BETA_BUILD
+#define XORBIT_BETA_BUILD 1
+#endif
+
 static uint8_t  g_dice_rolls[UX_MAX_DICE_ROLLS] XORBIT_SECRET_BSS;
 static uint16_t g_word_indices[XORBIT_BIP39_WORD_COUNT] XORBIT_SECRET_BSS;
 
@@ -57,6 +61,13 @@ int main(void) {
     bool rng90_present = rng90_probe();
     xorbit_rbool_t rng90_present_rb = xorbit_rbool_from_bool(rng90_present);
     ux_show_boot_splash();
+
+#if XORBIT_BETA_BUILD
+    /* Require explicit acknowledgement of beta status before entering the menu */
+    if (!ux_confirm_beta_warning()) {
+        xorbit_wipe_and_halt(true);
+    }
+#endif
 
     uint32_t main_canary = xorbit_rcp_canary_get(0x01U);
 

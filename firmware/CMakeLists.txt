@@ -2,7 +2,16 @@ cmake_minimum_required(VERSION 3.16)
 
 option(XORBIT_BUILD_HOST_TESTS "Build native host unit tests (no Pico SDK required)" OFF)
 option(XORBIT_ENABLE_SANITIZERS "Enable ASan + UBSan for host unit tests" ON)
-set(XORBIT_FIRMWARE_VERSION "0.1.0" CACHE STRING "Firmware version shown on boot splash and in binary metadata")
+set(XORBIT_FIRMWARE_VERSION "0.3.0" CACHE STRING "Firmware version shown on boot splash and in binary metadata")
+option(XORBIT_BETA_BUILD "Mark firmware as beta on device screens and binary metadata" ON)
+
+if(XORBIT_BETA_BUILD)
+    set(XORBIT_DISPLAY_VERSION "${XORBIT_FIRMWARE_VERSION}-beta")
+    set(XORBIT_BETA_BUILD_INT 1)
+else()
+    set(XORBIT_DISPLAY_VERSION "${XORBIT_FIRMWARE_VERSION}")
+    set(XORBIT_BETA_BUILD_INT 0)
+endif()
 
 set(XORBIT_WARNING_FLAGS
     -Wall
@@ -78,7 +87,8 @@ if(XORBIT_BUILD_HOST_TESTS)
     )
     target_link_libraries(test_ux_view PRIVATE xorbit_host_core)
     target_compile_definitions(test_ux_view PRIVATE
-        XORBIT_FIRMWARE_VERSION="${XORBIT_FIRMWARE_VERSION}"
+        XORBIT_FIRMWARE_VERSION="${XORBIT_DISPLAY_VERSION}"
+        XORBIT_BETA_BUILD=${XORBIT_BETA_BUILD_INT}
     )
     target_compile_options(test_ux_view PRIVATE ${XORBIT_WARNING_FLAGS})
     add_test(NAME test_ux_view COMMAND test_ux_view)
@@ -225,7 +235,8 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
     )
     target_include_directories(${REL_TGT} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_definitions(${REL_TGT} PRIVATE
-        XORBIT_FIRMWARE_VERSION="${XORBIT_FIRMWARE_VERSION}"
+        XORBIT_FIRMWARE_VERSION="${XORBIT_DISPLAY_VERSION}"
+        XORBIT_BETA_BUILD=${XORBIT_BETA_BUILD_INT}
         XORBIT_RELEASE_BUILD=1
     )
     target_link_libraries(${REL_TGT} PRIVATE xorbit_entropy ${XORBIT_PICO_LIBS})
@@ -235,7 +246,7 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
         "-Wl,--wrap=panic"
     )
     pico_set_program_name(${REL_TGT} "xorbit-pi-release-${BOARD_SUFFIX}")
-    pico_set_program_version(${REL_TGT} "${XORBIT_FIRMWARE_VERSION}")
+    pico_set_program_version(${REL_TGT} "${XORBIT_DISPLAY_VERSION}")
     pico_enable_stdio_usb(${REL_TGT} 0)
     pico_enable_stdio_uart(${REL_TGT} 0)
     pico_add_extra_outputs(${REL_TGT})
@@ -248,7 +259,8 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
     )
     target_include_directories(${BENCH_TGT} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_definitions(${BENCH_TGT} PRIVATE
-        XORBIT_FIRMWARE_VERSION="${XORBIT_FIRMWARE_VERSION}"
+        XORBIT_FIRMWARE_VERSION="${XORBIT_DISPLAY_VERSION}"
+        XORBIT_BETA_BUILD=${XORBIT_BETA_BUILD_INT}
         # Raw binary entropy streams (trng-raw, trng-restart, rng90-raw, combined)
         # go over stdout; disable pico_stdio CR/LF translation so 0x0A bytes are
         # never expanded to 0x0D 0x0A.
@@ -265,7 +277,7 @@ function(xorbit_add_board_targets BOARD_SUFFIX BOARD_DEFINE)
         "-Wl,--wrap=panic"
     )
     pico_set_program_name(${BENCH_TGT} "xorbit-pi-bench-${BOARD_SUFFIX}")
-    pico_set_program_version(${BENCH_TGT} "${XORBIT_FIRMWARE_VERSION}")
+    pico_set_program_version(${BENCH_TGT} "${XORBIT_DISPLAY_VERSION}")
     pico_enable_stdio_usb(${BENCH_TGT} 1)
     pico_enable_stdio_uart(${BENCH_TGT} 0)
     pico_add_extra_outputs(${BENCH_TGT})

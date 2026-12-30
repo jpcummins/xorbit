@@ -24,6 +24,10 @@ extern "C" {
 /* Shows the brief "xorbit" widescreen boot splash (900 ms or skip on press). */
 void ux_show_boot_splash(void);
 
+/* On-device beta software notice shown at boot on pre-1.0 beta builds.
+ * Returns true if the user presses A to continue, or false on B (wipe & halt). */
+bool ux_confirm_beta_warning(void);
+
 /* High-contrast boot-time tamper/glitch alert shown when POWMAN->CHIP_RESET
  * reports HAD_GLITCH_DETECT or GLITCH_DETECTOR->TRIG_STATUS was latched.
  * Returns true ONLY if the user explicitly presses A to acknowledge, or false

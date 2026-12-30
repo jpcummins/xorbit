@@ -102,10 +102,13 @@ static void exercise_viewport(int w, int h, uint8_t expected_wpp) {
     CHECK(wpp > 0U && (XORBIT_BIP39_WORD_COUNT % wpp) == 0U,
           "words_per_page divides 24 evenly");
 
-    /* 1. Boot splash & boot-time glitch/tamper alert */
+    /* 1. Boot splash, beta notice, & boot-time glitch/tamper alert */
     ux_view_boot_splash();
     CHECK(g_flush_count == 1U, "boot splash flushed");
     CHECK(count_non_bg_pixels(COL_BG) > 100U, "boot splash drew content");
+
+    ux_view_beta_warning();
+    CHECK(count_non_bg_pixels(COL_BG) > 200U, "beta warning drew content");
 
     ux_view_glitch_warning(0U);
     CHECK(count_non_bg_pixels(COL_BG) > 200U, "glitch warning (powman) drew content");
